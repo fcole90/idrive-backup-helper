@@ -3,7 +3,7 @@
   "sources": {
     "github:swiftpostlabs/agentic-tools": {
       "ref": "main",
-      "commit": "0229d0c0f4b0befe6802d080005b33289bfacfd7"
+      "commit": "fc4ac66c84d9b3bc73f648695fbb1d6bd869ee5a"
     }
   }
 }
