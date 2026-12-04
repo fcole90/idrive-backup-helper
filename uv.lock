@@ -5,7 +5,7 @@ requires-python = ">=3.14, <4.0"
 [[package]]
 name = "agentic-tools"
 version = "0.2.0"
-source = { git = "https://github.com/swiftpostlabs/agentic-tools.git#0229d0c0f4b0befe6802d080005b33289bfacfd7" }
+source = { git = "https://github.com/swiftpostlabs/agentic-tools.git#fc4ac66c84d9b3bc73f648695fbb1d6bd869ee5a" }
 dependencies = [
     { name = "nodejs-wheel-binaries" },
 ]
