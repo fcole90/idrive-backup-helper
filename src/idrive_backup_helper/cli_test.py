@@ -1,6 +1,14 @@
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
+from idrive_backup_helper import cli
 from idrive_backup_helper.cli import DEFAULT_TIMEOUT_MS, build_parser
+from idrive_backup_helper.filesystem.paths import (
+    browser_profile_dir,
+    legacy_browser_profile_dir,
+)
 
 
 def test_build_parser_accepts_auth_command() -> None:
@@ -140,3 +148,44 @@ def test_build_parser_accepts_retry_manifest_command() -> None:
     assert args.cooldown_ms == 1_500
     assert args.overwrite == "replace"
     assert args.browser_debug_url is None
+
+
+def test_migration_stops_while_an_old_chromium_runs_on_the_legacy_profile(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A detached Chromium from before the secrets/ move keeps recreating the old
+    # profile folder, so the CLI must name it instead of asking for a merge.
+    legacy_profile = legacy_browser_profile_dir(tmp_path)
+    legacy_profile.mkdir(parents=True)
+    browser_profile_dir(tmp_path).mkdir(parents=True)
+    seen: list[Path] = []
+
+    def fake_processes(profile_dir: Path) -> list[SimpleNamespace]:
+        seen.append(profile_dir)
+        return [SimpleNamespace(pid=4242)]
+
+    monkeypatch.setattr(cli, "find_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(cli, "browser_processes_on_profile", fake_processes)
+
+    with pytest.raises(RuntimeError, match=r"still running .*pid 4242"):
+        cli._migrate_private_layout()  # pyright: ignore[reportPrivateUsage]
+
+    assert seen == [legacy_profile]
+    assert legacy_profile.exists()
+
+
+def test_migration_moves_the_legacy_profile_when_no_old_chromium_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    legacy_browser_profile_dir(tmp_path).mkdir(parents=True)
+    monkeypatch.setattr(cli, "find_repo_root", lambda: tmp_path)
+
+    def no_processes(_profile_dir: Path) -> list[SimpleNamespace]:
+        return []
+
+    monkeypatch.setattr(cli, "browser_processes_on_profile", no_processes)
+
+    cli._migrate_private_layout()  # pyright: ignore[reportPrivateUsage]
+
+    assert browser_profile_dir(tmp_path).exists()
+    assert not legacy_browser_profile_dir(tmp_path).exists()

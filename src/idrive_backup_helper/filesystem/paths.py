@@ -48,6 +48,11 @@ def default_anon_log_dir(repo_root: Path) -> Path:
     return playground_dir(repo_root) / "anon-logs"
 
 
+def legacy_browser_profile_dir(repo_root: Path) -> Path:
+    """Where versions before the secrets/ move kept the browser profile."""
+    return playground_dir(repo_root) / "browser-state" / "idrive-chromium"
+
+
 def _legacy_moves(repo_root: Path) -> tuple[tuple[Path, Path], ...]:
     old_playground = playground_dir(repo_root)
     return (

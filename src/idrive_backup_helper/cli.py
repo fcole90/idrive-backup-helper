@@ -10,7 +10,10 @@ from idrive_backup_helper.browser.downloads.downloads import (
     retry_missing_files_from_manifest,
     verify_download_manifest,
 )
-from idrive_backup_helper.browser.engine import DEFAULT_BROWSER_DEBUG_URL
+from idrive_backup_helper.browser.engine import (
+    DEFAULT_BROWSER_DEBUG_URL,
+    browser_processes_on_profile,
+)
 from idrive_backup_helper.browser.session import (
     DEFAULT_BROWSE_URL,
     login_and_save_state,
@@ -21,6 +24,7 @@ from idrive_backup_helper.filesystem.paths import (
     config_path,
     default_anon_log_dir,
     find_repo_root,
+    legacy_browser_profile_dir,
     migrate_private_layout,
     runs_dir,
 )
@@ -421,6 +425,21 @@ def _run_retry_manifest(
 
 def _migrate_private_layout() -> None:
     repo_root = find_repo_root()
+    # A detached Chromium outlives the command that launched it, so one started
+    # before the secrets/ move keeps writing to the old profile. Moving or
+    # deleting that folder does not help: the browser recreates it, and every
+    # headed run attaches to it on the debug port.
+    legacy_profile = legacy_browser_profile_dir(repo_root)
+    stale_pids = sorted(
+        proc.pid for proc in browser_processes_on_profile(legacy_profile)
+    )
+    if stale_pids:
+        raise RuntimeError(
+            f"A Chromium started by an older version is still running on the old "
+            f"profile {legacy_profile.relative_to(repo_root)} "
+            f"(pid {', '.join(map(str, stale_pids))}). It recreates that folder "
+            "and headed runs attach to it. Close that browser, then run again."
+        )
     for old, new in migrate_private_layout(repo_root):
         log(
             None,
