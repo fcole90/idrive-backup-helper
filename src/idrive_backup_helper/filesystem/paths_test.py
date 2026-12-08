@@ -8,8 +8,10 @@ from idrive_backup_helper.filesystem.paths import (
     browser_profile_dir,
     config_path,
     default_anon_log_dir,
+    legacy_browser_profile_dir,
     migrate_private_layout,
     playground_dir,
+    remove_empty_tree,
     runs_dir,
     staging_dir_for_destination,
 )
@@ -60,8 +62,35 @@ def test_migrate_private_layout_moves_old_playground_folders(tmp_path: Path) -> 
 def test_migrate_private_layout_refuses_to_merge(tmp_path: Path) -> None:
     (playground_dir(tmp_path) / "downloads").mkdir(parents=True)
     runs_dir(tmp_path).mkdir(parents=True)
+    (runs_dir(tmp_path) / "run.ndjson").write_text("{}", encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="Both"):
+    with pytest.raises(RuntimeError, match="migrate-private-layout"):
         migrate_private_layout(tmp_path)
 
     assert (playground_dir(tmp_path) / "downloads").exists()
+
+
+def test_migrate_private_layout_replaces_a_new_folder_with_no_files(
+    tmp_path: Path,
+) -> None:
+    old_profile = legacy_browser_profile_dir(tmp_path)
+    old_profile.mkdir(parents=True)
+    (old_profile / "Cookies").write_text("x", encoding="utf-8")
+    (browser_profile_dir(tmp_path) / "Default").mkdir(parents=True)
+
+    moved = migrate_private_layout(tmp_path)
+
+    assert len(moved) == 1
+    assert (browser_profile_dir(tmp_path) / "Cookies").exists()
+    assert not (browser_profile_dir(tmp_path) / "Default").exists()
+    assert not old_profile.exists()
+
+
+def test_remove_empty_tree_never_removes_files(tmp_path: Path) -> None:
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "a" / "b" / "keep.txt").write_text("x", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="holds files"):
+        remove_empty_tree(tmp_path / "a")
+
+    assert (tmp_path / "a" / "b" / "keep.txt").exists()

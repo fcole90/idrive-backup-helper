@@ -53,7 +53,8 @@ def legacy_browser_profile_dir(repo_root: Path) -> Path:
     return playground_dir(repo_root) / "browser-state" / "idrive-chromium"
 
 
-def _legacy_moves(repo_root: Path) -> tuple[tuple[Path, Path], ...]:
+def legacy_moves(repo_root: Path) -> tuple[tuple[Path, Path], ...]:
+    """(old, new) pairs: where private data lived before the secrets/ move."""
     old_playground = playground_dir(repo_root)
     return (
         (old_playground / "browser-state", private_dir(repo_root) / "browser-state"),
@@ -61,21 +62,43 @@ def _legacy_moves(repo_root: Path) -> tuple[tuple[Path, Path], ...]:
     )
 
 
+def is_empty_tree(path: Path) -> bool:
+    """True when path is a folder with no files anywhere below it."""
+    return path.is_dir() and not any(
+        p.is_file() or p.is_symlink() for p in path.rglob("*")
+    )
+
+
+def remove_empty_tree(path: Path) -> None:
+    """Remove a folder that holds only empty folders. Never removes a file."""
+    if not path.exists():
+        return
+    for dir_path, _dir_names, file_names in os.walk(path, topdown=False):
+        if file_names:
+            raise RuntimeError(f"Refusing to remove {path}: it holds files.")
+        os.rmdir(dir_path)
+
+
+MERGE_SCRIPT_COMMAND = "uv run python scripts/migrate-private-layout.py"
+
+
 def migrate_private_layout(repo_root: Path) -> list[tuple[Path, Path]]:
     """Move private data out of the readable playground, once.
 
-    Returns the (old, new) pairs that moved. Raises when both the old and the
-    new folder exist, rather than merging or overwriting either.
+    Returns the (old, new) pairs that moved. A new folder with no files counts
+    as missing. Raises when both the old and the new folder hold files, rather
+    than merging or overwriting either; the merge script handles that case.
     """
     moved: list[tuple[Path, Path]] = []
-    for old, new in _legacy_moves(repo_root):
+    for old, new in legacy_moves(repo_root):
         if not old.exists():
             continue
-        if new.exists():
+        if new.exists() and not is_empty_tree(new):
             raise RuntimeError(
                 f"Both {old.relative_to(repo_root)} and {new.relative_to(repo_root)} "
-                "exist. Merge them by hand, then remove the old one."
+                f"hold files. Merge them with: {MERGE_SCRIPT_COMMAND} --dry-run"
             )
+        remove_empty_tree(new)
         new.parent.mkdir(parents=True, exist_ok=True)
         os.replace(old, new)
         moved.append((old, new))
