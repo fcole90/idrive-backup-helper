@@ -51,6 +51,10 @@ from idrive_backup_helper.browser.engine import BrowserConfig, BrowserEngine
 from idrive_backup_helper.filesystem.listing import existing_entry_names
 from idrive_backup_helper.filesystem.moves import clear_staging_dir
 from idrive_backup_helper.filesystem.paths import staging_dir_for_destination
+from idrive_backup_helper.browser.downloads.folder_urls import (
+    expected_name_from_url,
+    normalized_folder_url,
+)
 from idrive_backup_helper.browser.session import raise_if_signed_out
 from idrive_backup_helper.runlog.console import log
 
@@ -502,10 +506,19 @@ def download_current_folder(
     )
 
     manifest_path = build_manifest_path(downloads_dir, started_at)
+    # The start folder's view is checked by name too: a page left on another
+    # folder must not be listed (and cached) as this one.
     folder_queue: list[FolderTask] = [
-        FolderTask(url=url, destination=destination, expected_folder_name=None)
+        FolderTask(
+            url=url,
+            destination=destination,
+            expected_folder_name=expected_name_from_url(url),
+        )
     ]
     visited_destinations: set[Path] = set()
+    # Each IDrive folder is processed once per run, whatever destination a
+    # listing assigned it: a folder reached again means a listing was wrong.
+    visited_urls: set[str] = set()
     successful_from_logs: set[str] = set()
 
     if resume_from_logs and overwrite_mode == "skip":
@@ -557,7 +570,24 @@ def download_current_folder(
                     )
                     continue
 
+                folder_key = normalized_folder_url(folder_task.url)
+                if folder_key in visited_urls:
+                    log(
+                        "download-folder",
+                        "Skipping folder already processed in this run: {folder_url} -> {folder_destination}",
+                        folder_url=folder_task.url,
+                        folder_destination=folder_task.destination,
+                    )
+                    progress_logger.log(
+                        "folder_skipped_visited",
+                        folderUrl=folder_task.url,
+                        destination=str(folder_task.destination),
+                        reason="folder URL already processed",
+                    )
+                    continue
+
                 visited_destinations.add(folder_task.destination)
+                visited_urls.add(folder_key)
                 folders_processed += 1
                 ensure_destination_dir(folder_task.destination)
                 log(
@@ -654,6 +684,7 @@ def download_current_folder(
                     # the second pass (their discovered records repeat in the
                     # journal — acceptable).
                     visited_destinations.discard(folder_task.destination)
+                    visited_urls.discard(normalized_folder_url(folder_task.url))
                     folder_queue.insert(0, folder_task)
                     progress_logger.log(
                         "tab_death_recovered",

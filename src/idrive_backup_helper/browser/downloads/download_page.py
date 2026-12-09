@@ -27,6 +27,7 @@ from idrive_backup_helper.browser.downloads.download_cache import (
 from idrive_backup_helper.browser.downloads.folder_urls import (
     IDRIVE_HOME_PATH,
     IDRIVE_HOST_NAMES,
+    is_direct_child_url,
     is_idrive_url,
     normalized_folder_url,
 )
@@ -402,7 +403,10 @@ def _ensure_expected_folder_loaded(
     breadcrumb_titles: list[str] = []
     while True:
         breadcrumb_titles = _read_breadcrumb_titles(page)
-        if expected_folder_name in breadcrumb_titles:
+        # The last entry, not any entry: right after navigating, the tab URL can
+        # already name the child while the view (and breadcrumb) is still the
+        # parent's, and a child may share an ancestor's name.
+        if breadcrumb_titles and breadcrumb_titles[-1] == expected_folder_name:
             return
 
         banner_text = _read_error_banner_text(page)
@@ -972,6 +976,22 @@ def _load_folder_with_retry(
     )
 
 
+class FolderListingMismatchError(RuntimeError):
+    """The page listed another folder's contents; retried like a load miss."""
+
+
+def listing_belongs_to(target_url: str, entries: RemoteEntries) -> bool:
+    """Whether every listed subfolder sits directly under target_url.
+
+    IDrive's own anchors give each subfolder the folder's URL plus one segment,
+    so a listing that fails this is another folder's. Files carry no URL, so a
+    listing with no subfolders cannot be checked this way.
+    """
+    return all(
+        is_direct_child_url(target_url, folder.href) for folder in entries.folders
+    )
+
+
 def load_folder_entries_with_retry(
     page: Page,
     *,
@@ -984,6 +1004,17 @@ def load_folder_entries_with_retry(
 ) -> RemoteEntries:
     if use_folder_cache:
         cached = load_folder_entries_cache(downloads_dir, target_url)
+        if cached is not None and not listing_belongs_to(target_url, cached.entries):
+            # A listing whose subfolders are not under this folder is another
+            # folder's (usually the parent's), cached by an earlier load that
+            # was never checked. Using it would queue the parent's folders again
+            # under this one, nesting the tree inside itself.
+            log(
+                "download-folder",
+                "Ignoring cached folder entries that belong to another folder: {target_url}",
+                target_url=target_url,
+            )
+            cached = None
         if cached is not None:
             cached_entries = cached.entries
             if cached_entries.files or cached_entries.folders:
@@ -1013,6 +1044,7 @@ def load_folder_entries_with_retry(
     last_error: Exception = RuntimeError("Folder entries retry exhausted")
     attempt = 1
     timeout_failures = 0
+    mismatched_listings = 0
 
     while True:
         try:
@@ -1033,6 +1065,17 @@ def load_folder_entries_with_retry(
                 files_count=len(entries.files),
                 folders_count=len(entries.folders),
             )
+            if not listing_belongs_to(target_url, entries):
+                mismatched_listings += 1
+                if mismatched_listings >= FOLDER_UNAVAILABLE_RETRY_LIMIT:
+                    raise FolderUnavailableError(
+                        "The page kept showing another folder's contents "
+                        f"(subfolders not under {target_url})"
+                    )
+                raise FolderListingMismatchError(
+                    f"Listed subfolders are not under {target_url}: the page shows "
+                    "another folder"
+                )
             if not entries.files and not entries.folders:
                 log("download-folder", "Folder entries are empty after loader settled")
 

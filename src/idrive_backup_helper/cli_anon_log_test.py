@@ -291,3 +291,25 @@ def test_a_sign_out_stops_the_run_instead_of_failing_every_file(
     # It stopped at the first failing file: the child folder never started.
     assert kinds.count("file_failed") == 0
     assert "signed this browser out" in capsys.readouterr().err
+
+
+def test_a_folder_listed_again_under_itself_is_processed_once(
+    fake_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A wrong listing named the folder itself as one of its children. Before
+    # the visited-URL guard, each level queued it again one level deeper.
+    def looping_entries(page: object, *, target_url: str, **_: object) -> RemoteEntries:
+        return RemoteEntries(
+            files=[_file("beach-with-Jane.jpg", 1)],
+            folders=[RemoteFolder(folder_name="Private Docs", href=ROOT_URL)],
+        )
+
+    monkeypatch.setattr(download_run, "load_folder_entries_with_retry", looping_entries)
+
+    assert _run(fake_repo, "--with-anon-log") == 0
+
+    anon_log = next(default_anon_log_dir(fake_repo).glob("*.anon.ndjson"))
+    events = [json.loads(line) for line in anon_log.read_text().splitlines()]
+    kinds = [event.get("event") for event in events]
+    assert kinds.count("folder_started") == 1
+    assert kinds.count("folder_skipped_visited") == 1

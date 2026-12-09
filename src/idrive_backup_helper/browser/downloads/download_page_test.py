@@ -16,6 +16,10 @@ from idrive_backup_helper.browser.downloads.download_models import (
     RemoteFile,
     RemoteFolder,
 )
+from idrive_backup_helper.browser.downloads.download_cache import (
+    load_folder_entries_cache,
+    write_folder_entries_cache,
+)
 from idrive_backup_helper.browser.session import AuthenticationRequiredError
 from idrive_backup_helper.browser.downloads.download_page import (
     DOWNLOAD_START_TIMEOUT_MS,
@@ -26,6 +30,7 @@ from idrive_backup_helper.browser.downloads.download_page import (
     BrowserHungError,
     FolderLoadTimeoutError,
     FolderUnavailableError,
+    _ensure_expected_folder_loaded,  # pyright: ignore[reportPrivateUsage]
     NavigationPlan,
     SelectorState,
     plan_breadcrumb_navigation,
@@ -1863,3 +1868,135 @@ def test_load_folder_entries_propagates_a_hang_without_retrying_it(
 def test_folder_load_timeout_limit_is_small_enough_to_notice_a_hang_quickly() -> None:
     # Two 120s loads (~4 minutes) instead of the two-hour retry window.
     assert FOLDER_LOAD_TIMEOUT_LIMIT == 2
+
+
+PARENT_URL = "https://www.idrive.com/idrive/home/device/F/parent"
+TARGET_URL = f"{PARENT_URL}/target/"
+PARENT_LISTING = RemoteEntries(
+    files=[],
+    folders=[
+        RemoteFolder(folder_name="target", href=f"{PARENT_URL}/target"),
+        RemoteFolder(folder_name="sibling", href=f"{PARENT_URL}/sibling"),
+    ],
+)
+TARGET_LISTING = RemoteEntries(
+    files=[],
+    folders=[RemoteFolder(folder_name="child", href=f"{PARENT_URL}/target/child")],
+)
+
+
+def _no_sleep(*_args: object) -> None:
+    return None
+
+
+def _patch_live_listing(
+    monkeypatch: pytest.MonkeyPatch, listings: list[RemoteEntries]
+) -> list[int]:
+    loads = [0]
+
+    def fake_load(*_args: object, **_kwargs: object) -> None:
+        loads[0] += 1
+
+    def fake_evaluate(_page: object) -> RemoteEntries:
+        return listings[min(loads[0], len(listings)) - 1]
+
+    module = "idrive_backup_helper.browser.downloads.download_page"
+    monkeypatch.setattr(f"{module}._load_folder_with_retry", fake_load)
+    monkeypatch.setattr(f"{module}._evaluate_current_folder_entries", fake_evaluate)
+    monkeypatch.setattr(f"{module}._sleep_before_retry", _no_sleep)
+    return loads
+
+
+def test_a_cached_listing_of_another_folder_is_reloaded_live(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # An earlier, unchecked load cached the parent's listing under this folder.
+    # Replaying it queued the parent's folders again under this one, nesting
+    # the tree inside itself.
+    write_folder_entries_cache(tmp_path, TARGET_URL, PARENT_LISTING)
+    loads = _patch_live_listing(monkeypatch, [TARGET_LISTING])
+
+    entries = load_folder_entries_with_retry(
+        cast(Page, FakeHungPage()),
+        downloads_dir=tmp_path,
+        target_url=TARGET_URL,
+        timeout_ms=1_000,
+        allow_interactive_login=False,
+        expected_folder_name="target",
+        use_folder_cache=True,
+    )
+
+    assert entries == TARGET_LISTING
+    assert loads[0] == 1
+    cached = load_folder_entries_cache(tmp_path, TARGET_URL)
+    assert cached is not None and cached.entries == TARGET_LISTING
+
+
+def test_a_live_listing_of_another_folder_is_retried_and_never_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    loads = _patch_live_listing(monkeypatch, [PARENT_LISTING, TARGET_LISTING])
+
+    entries = load_folder_entries_with_retry(
+        cast(Page, FakeHungPage()),
+        downloads_dir=tmp_path,
+        target_url=TARGET_URL,
+        timeout_ms=1_000,
+        allow_interactive_login=False,
+        expected_folder_name="target",
+        use_folder_cache=True,
+    )
+
+    assert entries == TARGET_LISTING
+    assert loads[0] == 2
+
+
+def test_a_page_stuck_on_another_folder_is_skipped_not_looped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_live_listing(monkeypatch, [PARENT_LISTING])
+
+    with pytest.raises(FolderUnavailableError, match="another folder"):
+        load_folder_entries_with_retry(
+            cast(Page, FakeHungPage()),
+            downloads_dir=tmp_path,
+            target_url=TARGET_URL,
+            timeout_ms=1_000,
+            allow_interactive_login=False,
+            expected_folder_name="target",
+            use_folder_cache=True,
+        )
+
+    assert load_folder_entries_cache(tmp_path, TARGET_URL) is None
+
+
+class FakeStaleParentPage(FakeHungPage):
+    """The tab URL already names the child; the view is still the parent's."""
+
+    def wait_for_timeout(self, _timeout: float) -> None:
+        return None
+
+
+def _stale_parent_breadcrumb(_page: object) -> list[str]:
+    return ["F", "cities", "diskcache"]
+
+
+def _no_banner(_page: object) -> str | None:
+    return None
+
+
+def test_name_check_reads_the_last_breadcrumb_not_any(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Seen on both machines: right after navigating, the breadcrumb still ends
+    # at the parent. A child named like an ancestor ("cities" under
+    # "cities") must not pass because the name appears earlier in the trail.
+    module = "idrive_backup_helper.browser.downloads.download_page"
+    monkeypatch.setattr(f"{module}._read_breadcrumb_titles", _stale_parent_breadcrumb)
+    monkeypatch.setattr(f"{module}._read_error_banner_text", _no_banner)
+    monkeypatch.setattr(f"{module}.FOLDER_OUTCOME_POLL_MS", 0)
+
+    with pytest.raises(RuntimeError):
+        _ensure_expected_folder_loaded(cast(Page, FakeStaleParentPage()), "cities")
+
+    _ensure_expected_folder_loaded(cast(Page, FakeStaleParentPage()), "diskcache")
