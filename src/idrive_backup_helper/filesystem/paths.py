@@ -106,6 +106,9 @@ def migrate_private_layout(repo_root: Path) -> list[tuple[Path, Path]]:
 
 
 STAGING_DIR_NAME = ".idrive-staging"
+# Inside the staging dir: the Playwright driver's temp dir, where downloads are
+# written before they are staged.
+DRIVER_TEMP_DIR_NAME = ".playwright-tmp"
 
 
 def staging_dir_for_destination(destination: Path) -> Path:

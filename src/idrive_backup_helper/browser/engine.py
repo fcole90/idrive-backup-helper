@@ -5,6 +5,8 @@ import subprocess
 import time
 from pathlib import Path
 from dataclasses import dataclass
+from collections.abc import Generator
+from contextlib import contextmanager
 from types import TracebackType
 from typing import cast
 from urllib.error import URLError
@@ -21,6 +23,7 @@ from playwright.sync_api import (
     sync_playwright,
 )
 from idrive_backup_helper.browser.web_trust import watch_web_trust
+from idrive_backup_helper.filesystem.paths import DRIVER_TEMP_DIR_NAME
 from idrive_backup_helper.runlog.console import log
 
 DEFAULT_BROWSER_DEBUG_URL = "http://127.0.0.1:9222"
@@ -45,6 +48,35 @@ DETACHED_CHROMIUM_STARTUP_FLAGS = (
     "--no-default-browser-check",
 )
 _PROC_GONE = (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess)
+# The Playwright driver reads its temp dir from these when it starts: TMPDIR on
+# Linux and macOS, TEMP then TMP on Windows.
+DRIVER_TEMP_ENV_NAMES = ("TMPDIR", "TEMP", "TMP")
+
+
+def driver_temp_dir_for_staging(staging_dir: Path) -> Path:
+    return staging_dir / DRIVER_TEMP_DIR_NAME
+
+
+@contextmanager
+def _driver_temp_dir(temp_dir: Path) -> Generator[None]:
+    # Over CDP, Playwright saves every download into its driver's temp dir
+    # (os.tmpdir()/playwright-artifacts-*), and no API option moves it. On a
+    # machine where /tmp is a small RAM-backed tmpfs, a large file fills it and
+    # Chromium cancels the download (seen at ~3 GB of a 3.73 GB file). The driver
+    # copies our environment once, when it starts, so pointing these variables
+    # at the destination volume for that moment moves every download there.
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    previous = {name: os.environ.get(name) for name in DRIVER_TEMP_ENV_NAMES}
+    for name in DRIVER_TEMP_ENV_NAMES:
+        os.environ[name] = str(temp_dir)
+    try:
+        yield
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def _first_error_line(error: Error) -> str:
@@ -248,7 +280,14 @@ class BrowserEngine:
         self._config.profile_dir.mkdir(parents=True, exist_ok=True)
         self._config.staging_dir.mkdir(parents=True, exist_ok=True)
 
-        self._playwright = self._playwright_context.__enter__()
+        driver_temp_dir = driver_temp_dir_for_staging(self._config.staging_dir)
+        log(
+            "browser-session",
+            "Playwright driver temp dir (downloads land here first): {driver_temp_dir}",
+            driver_temp_dir=driver_temp_dir,
+        )
+        with _driver_temp_dir(driver_temp_dir):
+            self._playwright = self._playwright_context.__enter__()
         self._browser_context = self._open_browser_context()
         self._browser_context.set_default_timeout(self._config.timeout_ms)
         return self

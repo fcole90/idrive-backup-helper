@@ -1396,12 +1396,12 @@ def download_one_file(
 def _stage_download_on_volume(
     download: Download, staging_dir: Path, remote_file: RemoteFile
 ) -> Path:
-    # For an owned local browser, Playwright already wrote the artifact into the
-    # configured downloads_path (staging_dir, on the destination volume), so we
-    # hand back that path directly and let the caller rename it into place: one
-    # write, one antivirus scan, no copy. download.path() is unavailable over a
-    # CDP connection, so there we fall back to streaming a copy onto the staging
-    # volume; the subsequent rename to the final name is still same-volume.
+    # Playwright has already written the artifact: into downloads_path for an
+    # owned browser, or into the driver's temp dir over CDP. BrowserEngine puts
+    # both inside staging_dir, on the destination volume, so we hand back that
+    # path and let the caller rename it into place: one write, one antivirus
+    # scan, no copy. Where download.path() is unavailable (a remote connection),
+    # fall back to streaming a copy onto the staging volume.
     try:
         return Path(download.path())
     except PlaywrightError:

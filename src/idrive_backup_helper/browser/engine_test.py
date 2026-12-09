@@ -471,3 +471,59 @@ def _raise_process_lookup_error(pid: int, signal: int) -> None:
 
 def _ignore_process_signal(pid: int, signal: int) -> None:
     return None
+
+
+class EnvRecordingPlaywrightContext(FakePlaywrightContext):
+    def __init__(self, playwright: FakePlaywright) -> None:
+        super().__init__(playwright)
+        self.env_at_start: dict[str, str | None] = {}
+
+    def __enter__(self) -> FakePlaywright:
+        import os
+
+        self.env_at_start = {
+            name: os.environ.get(name) for name in ("TMPDIR", "TEMP", "TMP")
+        }
+        return super().__enter__()
+
+
+def test_browser_engine_starts_the_driver_with_its_temp_dir_on_the_staging_volume(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Over CDP, downloads land in the driver's temp dir first; a small tmpfs
+    # /tmp there cancels large files, so the driver must start pointed at the
+    # destination volume, and our own environment must be left as it was.
+    monkeypatch.setenv("TMPDIR", "/original-tmp")
+    monkeypatch.delenv("TEMP", raising=False)
+    monkeypatch.delenv("TMP", raising=False)
+    context = FakeBrowserContext()
+    chromium = FakeChromium(FakeBrowser(context))
+    playwright_context = EnvRecordingPlaywrightContext(FakePlaywright(chromium))
+    monkeypatch.setattr(
+        "idrive_backup_helper.browser.engine.sync_playwright",
+        lambda: playwright_context,
+    )
+    staging_dir = tmp_path / "downloads"
+    config = BrowserConfig(
+        profile_dir=tmp_path / "profile",
+        staging_dir=staging_dir,
+        headless=False,
+        timeout_ms=1234,
+        browser_debug_url="http://127.0.0.1:9222",
+    )
+
+    with BrowserEngine(config):
+        import os
+
+        assert os.environ.get("TMPDIR") == "/original-tmp"
+        assert os.environ.get("TEMP") is None
+        assert os.environ.get("TMP") is None
+
+    expected = str(staging_dir / ".playwright-tmp")
+    assert playwright_context.env_at_start == {
+        "TMPDIR": expected,
+        "TEMP": expected,
+        "TMP": expected,
+    }
+    assert (staging_dir / ".playwright-tmp").is_dir()
