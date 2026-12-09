@@ -86,6 +86,11 @@ FOLDER_OUTCOME_POLL_INTERVAL_MS = 500
 # 25-30 s to redraw, while a click that missed never redrew even after 90 s.
 # Wait a little past the slowest seen redraw, then click again.
 FOLDER_PENDING_LOAD_POLL_MS = 45_000
+# Going back up into a parent with thousands of entries restored only part of
+# its list (513-590 of 2,989 rows on the Alienware), which ended without the
+# sibling's row, while a fresh load always held it. Above this many entries,
+# reach a sibling from a fresh load instead of going back up.
+LARGE_PARENT_ENTRY_COUNT = 500
 # Backoff between retries is slept in short slices (page-independent time.sleep)
 # so a mid-wait browser close is noticed promptly and the cooperatively-scheduled
 # Playwright event loop is not frozen for the whole interval.
@@ -725,7 +730,7 @@ def _plan_navigation_reading_breadcrumb(
 
 
 def navigate_to_folder_with_clicks(
-    page: Page, target_url: str, timeout_ms: int
+    page: Page, target_url: str, timeout_ms: int, *, fresh_parent: bool = False
 ) -> None:
     log(
         "download-folder",
@@ -756,6 +761,12 @@ def navigate_to_folder_with_clicks(
         )
 
     plan = _plan_navigation_reading_breadcrumb(page, path_parts)
+    if fresh_parent and plan.action in ("breadcrumb_up", "breadcrumb_climb"):
+        log(
+            "download-folder",
+            "Parent folder is large; loading it fresh instead of going back up",
+        )
+        plan = NavigationPlan(action="go_home", start_index=0)
     # No shared ancestor is clickable yet: climb to the shallowest visible crumb to
     # reveal more of the leading path, then re-plan from there. Each climb strictly
     # reduces the current depth, so this converges (bounded for safety in case the
@@ -925,6 +936,7 @@ def _load_folder_with_retry(
     timeout_ms: int,
     allow_interactive_login: bool,
     expected_folder_name: str | None,
+    fresh_parent: bool = False,
 ) -> None:
     deadline = time.monotonic() + (FOLDER_LOAD_RETRY_TIMEOUT_MS / 1000)
     last_error: Exception = RuntimeError("Folder load retry exhausted")
@@ -976,7 +988,12 @@ def _load_folder_with_retry(
                     page_url=page.url,
                     target_url=target_url,
                 )
-                navigate_to_folder_with_clicks(page, target_url, timeout_ms)
+                if fresh_parent:
+                    navigate_to_folder_with_clicks(
+                        page, target_url, timeout_ms, fresh_parent=True
+                    )
+                else:
+                    navigate_to_folder_with_clicks(page, target_url, timeout_ms)
             ensure_authenticated_page(
                 page,
                 target_url=target_url,
@@ -1067,6 +1084,16 @@ def listing_belongs_to(target_url: str, entries: RemoteEntries) -> bool:
     )
 
 
+def _parent_is_large(downloads_dir: Path, target_url: str) -> bool:
+    """Whether the cached listing of target_url's parent has many entries."""
+    parent_url = normalized_folder_url(target_url).rsplit("/", 1)[0]
+    cached = load_folder_entries_cache(downloads_dir, parent_url)
+    if cached is None:
+        return False
+    entries = cached.entries
+    return len(entries.files) + len(entries.folders) > LARGE_PARENT_ENTRY_COUNT
+
+
 def load_folder_entries_with_retry(
     page: Page,
     *,
@@ -1120,6 +1147,7 @@ def load_folder_entries_with_retry(
     attempt = 1
     timeout_failures = 0
     mismatched_listings = 0
+    fresh_parent = _parent_is_large(downloads_dir, target_url)
 
     while True:
         try:
@@ -1129,6 +1157,7 @@ def load_folder_entries_with_retry(
                 timeout_ms=timeout_ms,
                 allow_interactive_login=allow_interactive_login,
                 expected_folder_name=expected_folder_name,
+                fresh_parent=fresh_parent,
             )
             entries = normalize_remote_entries_hrefs(
                 _evaluate_current_folder_entries(page)

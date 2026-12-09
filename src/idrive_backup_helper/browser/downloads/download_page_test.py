@@ -35,6 +35,8 @@ from idrive_backup_helper.browser.downloads.download_page import (
     _ensure_expected_folder_loaded,  # pyright: ignore[reportPrivateUsage]
     _load_folder_with_retry,  # pyright: ignore[reportPrivateUsage]
     _view_depth,  # pyright: ignore[reportPrivateUsage]
+    _parent_is_large,  # pyright: ignore[reportPrivateUsage]
+    LARGE_PARENT_ENTRY_COUNT,
     NavigationPlan,
     SelectorState,
     plan_breadcrumb_navigation,
@@ -2124,3 +2126,27 @@ def test_retry_reloads_idrive_after_the_list_ended_without_the_row(
 
     assert visited == [idrive_home_url(target)]
     assert len(clicks) == 2
+
+
+def test_parent_is_large_reads_the_cached_parent_listing(tmp_path: Path) -> None:
+    from idrive_backup_helper.browser.downloads.download_cache import (
+        write_folder_entries_cache,
+    )
+    from idrive_backup_helper.browser.downloads.download_models import (
+        RemoteEntries,
+        RemoteFolder,
+    )
+
+    parent = "https://www.idrive.com/idrive/home/d/F/big"
+
+    def listing(count: int) -> RemoteEntries:
+        return RemoteEntries(
+            files=[],
+            folders=[RemoteFolder(f"c.{i}", f"{parent}/c.{i}") for i in range(count)],
+        )
+
+    assert not _parent_is_large(tmp_path, f"{parent}/c.1")
+    write_folder_entries_cache(tmp_path, parent, listing(LARGE_PARENT_ENTRY_COUNT))
+    assert not _parent_is_large(tmp_path, f"{parent}/c.1/")
+    write_folder_entries_cache(tmp_path, parent, listing(2989))
+    assert _parent_is_large(tmp_path, f"{parent}/c.1/")
