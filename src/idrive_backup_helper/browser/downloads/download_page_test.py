@@ -32,6 +32,7 @@ from idrive_backup_helper.browser.downloads.download_page import (
     FolderUnavailableError,
     _ensure_expected_folder_loaded,  # pyright: ignore[reportPrivateUsage]
     _load_folder_with_retry,  # pyright: ignore[reportPrivateUsage]
+    _view_depth,  # pyright: ignore[reportPrivateUsage]
     NavigationPlan,
     SelectorState,
     plan_breadcrumb_navigation,
@@ -2066,3 +2067,16 @@ def test_retry_clicks_again_after_a_miss_even_if_the_url_names_the_target(
 
     assert clicks == [target]
     assert len(checks) == 2
+
+
+def test_view_depth_follows_the_breadcrumb_not_the_url() -> None:
+    # Seen on the Alienware: the tab URL named the child while the view (and
+    # breadcrumb) stayed on the parent, and the retry trusted the URL as a
+    # reached prefix and never clicked the child again.
+    parts = ["Laptop_1a2b3c4d5e", "big", "child.5"]
+    assert _view_depth(parts, ["Laptop", "big"]) == 2
+    assert _view_depth(parts, ["Laptop", "big", "child.5"]) == 3
+    # Deep breadcrumbs collapse their middle; only the last name counts.
+    assert _view_depth(parts, ["Laptop", "big"][-1:]) == 2
+    assert _view_depth(parts, []) is None
+    assert _view_depth(parts, ["elsewhere"]) is None

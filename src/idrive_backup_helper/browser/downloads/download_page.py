@@ -83,8 +83,9 @@ FOLDER_OUTCOME_POLL_MS = 5_000
 FOLDER_OUTCOME_POLL_INTERVAL_MS = 500
 # When the tab URL already names the target but the view is still the parent's,
 # IDrive is still fetching the listing: a folder with about 3,000 subfolders took
-# 25-30 s to redraw. Keep waiting that long before calling it a load miss.
-FOLDER_PENDING_LOAD_POLL_MS = 90_000
+# 25-30 s to redraw, while a click that missed never redrew even after 90 s.
+# Wait a little past the slowest seen redraw, then click again.
+FOLDER_PENDING_LOAD_POLL_MS = 45_000
 # Backoff between retries is slept in short slices (page-independent time.sleep)
 # so a mid-wait browser close is noticed promptly and the cooperatively-scheduled
 # Playwright event loop is not frozen for the whole interval.
@@ -673,10 +674,38 @@ def _click_breadcrumb_by_index(page: Page, address_index: int) -> None:
     _ensure_click_result(result, f"breadcrumb addressindex {address_index}")
 
 
+def _view_depth(url_parts: list[str], breadcrumb_titles: list[str]) -> int | None:
+    """How many URL path levels the view shows, from the breadcrumb's last name.
+
+    None when the breadcrumb is unreadable or names none of the levels.
+    """
+    if not breadcrumb_titles:
+        return None
+    shown = breadcrumb_titles[-1]
+    for depth in range(len(url_parts), 0, -1):
+        if shown in _folder_click_name_candidates(url_parts[depth - 1], depth - 1):
+            return depth
+    return None
+
+
 def _plan_navigation_reading_breadcrumb(
     page: Page, target_parts: list[str]
 ) -> NavigationPlan:
     current_parts = _current_idrive_path_parts(page.url)
+    # The tab URL can run ahead of the view: after a click IDrive may change
+    # the URL to the child while still showing the parent. The breadcrumb is
+    # what is on screen, so cut the URL path back to the deepest level whose
+    # name the breadcrumb ends with. Names, not counts: deep breadcrumbs
+    # collapse their middle entries.
+    view_depth = _view_depth(current_parts, _read_breadcrumb_titles(page))
+    if view_depth is not None and view_depth < len(current_parts):
+        log(
+            "download-folder",
+            "Tab URL is ahead of the view ({url_depth} vs {view_depth} levels); clicking from the view",
+            url_depth=len(current_parts),
+            view_depth=view_depth,
+        )
+        current_parts = current_parts[:view_depth]
     visible_address_indexes = _read_breadcrumb_address_indexes(page)
     return plan_breadcrumb_navigation(
         current_parts, target_parts, visible_address_indexes
