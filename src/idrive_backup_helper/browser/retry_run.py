@@ -31,6 +31,7 @@ from idrive_backup_helper.browser.engine import BrowserConfig, BrowserEngine
 from idrive_backup_helper.filesystem.listing import DirectoryListingCache
 from idrive_backup_helper.filesystem.moves import clear_staging_dir
 from idrive_backup_helper.filesystem.paths import staging_dir_for_destination
+from idrive_backup_helper.browser.session import raise_if_signed_out
 from idrive_backup_helper.runlog.console import log
 
 
@@ -201,6 +202,9 @@ def retry_missing_files_from_manifest(
                             cooldown_ms=cooldown_ms,
                         )
                     except (OSError, RuntimeError) as error:
+                        # A file that fails because IDrive signed out is blameless, and every
+                        # later file would fail the same way: stop the run instead.
+                        raise_if_signed_out(page)
                         progress_logger.log(
                             "file_failed",
                             fileName=item.file_name,

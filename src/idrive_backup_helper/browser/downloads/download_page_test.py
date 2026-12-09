@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict
 from typing import cast
@@ -15,6 +16,7 @@ from idrive_backup_helper.browser.downloads.download_models import (
     RemoteFile,
     RemoteFolder,
 )
+from idrive_backup_helper.browser.session import AuthenticationRequiredError
 from idrive_backup_helper.browser.downloads.download_page import (
     DOWNLOAD_START_TIMEOUT_MS,
     FOLDER_LOAD_TIMEOUT_LIMIT,
@@ -1259,7 +1261,8 @@ def test_download_one_file_uses_bounded_download_start_timeout(
             cooldown_ms=1500,
         )
 
-    assert page.expect_download_timeout == DOWNLOAD_START_TIMEOUT_MS
+    assert page.waited_ms == DOWNLOAD_START_TIMEOUT_MS
+    assert page.listeners == []
 
 
 def test_download_one_file_closes_leftover_error_tab_on_timeout(
@@ -1308,6 +1311,27 @@ def test_download_one_file_reaps_error_tab_left_from_a_previous_download(
         )
 
     assert stale_error_tab.closed is True
+
+
+def test_download_one_file_stops_as_soon_as_idrive_asks_for_2fa(
+    tmp_path: Path,
+) -> None:
+    # The click made IDrive ask for a 2FA code instead of downloading. Waiting
+    # the full minute would only delay the stop, and the run must not go on to
+    # the next file, which would ask for another code.
+    page = FakeDownloadTimeoutPage()
+    page.otp_banner_after_ms = 1_000
+
+    with pytest.raises(AuthenticationRequiredError, match="24 hours"):
+        download_one_file(
+            cast(Page, page),
+            remote_file=_remote_file("example.mp3"),
+            staging_dir=tmp_path,
+            cooldown_ms=1500,
+        )
+
+    assert page.waited_ms == 1_000
+    assert page.listeners == []
 
 
 def test_download_one_file_fails_fast_when_trigger_reports_missing_row(
@@ -1577,68 +1601,62 @@ class FakeContext:
         self.pages = pages
 
 
-class FakeDownloadTimeoutPage:
+class FakeDownloadingPage:
+    """Shared fake for download_one_file: listeners, polling, and no 2FA."""
+
+    def __init__(self) -> None:
+        self.url = "https://www.idrive.com/idrive/home/device/F"
+        self.context: object = FakeContext([self])
+        self.evaluate_payload: object | None = None
+        self.listeners: list[Callable[[object], None]] = []
+        self.waited_ms = 0
+        self.otp_banner_after_ms: int | None = None
+
+    def on(self, _event: str, handler: Callable[[object], None]) -> None:
+        self.listeners.append(handler)
+
+    def remove_listener(self, _event: str, handler: Callable[[object], None]) -> None:
+        self.listeners.remove(handler)
+
+    def wait_for_timeout(self, timeout: float) -> None:
+        self.waited_ms += int(timeout)
+
+    def locator(self, _selector: str, **_kwargs: object) -> "FakeNoMatches":
+        shown = (
+            self.otp_banner_after_ms is not None
+            and self.waited_ms >= self.otp_banner_after_ms
+        )
+        return FakeMatch() if shown else FakeNoMatches()
+
+    def evaluate(self, expression: str, payload: object) -> dict[str, object]:
+        self.evaluate_payload = payload
+        return {"ok": True}
+
+
+class FakeDownloadTimeoutPage(FakeDownloadingPage):
     def __init__(
         self,
         *,
         leftover_tab: FakeTab | None = None,
         existing_tabs: list[FakeTab] | None = None,
     ) -> None:
-        self.expect_download_timeout: float | None = None
-        self.context = FakeContext([self, *(existing_tabs or [])])
+        super().__init__()
+        self.tabs = FakeContext([self, *(existing_tabs or [])])
+        self.context = self.tabs
         self._leftover_tab = leftover_tab
 
-    def expect_download(self, *, timeout: float) -> "FakeDownloadTimeoutWaiter":
-        self.expect_download_timeout = timeout
+    def evaluate(self, expression: str, payload: object) -> dict[str, object]:
         # Simulate IDrive opening the download tab during the trigger; on a
         # rejected path the tab lingers rather than turning into an attachment.
         if self._leftover_tab is not None:
-            self.context.pages.append(self._leftover_tab)
-        return FakeDownloadTimeoutWaiter()
+            self.tabs.pages.append(self._leftover_tab)
+        return super().evaluate(expression, payload)
 
 
-class FakeDownloadTimeoutWaiter:
-    def __enter__(self) -> object:
-        raise PlaywrightTimeoutError("download did not start")
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: object,
-    ) -> None:
-        return None
-
-
-class FakeDownloadTriggerFailurePage:
-    def __init__(self) -> None:
-        self.evaluate_payload: object | None = None
-        self.context = FakeContext([self])
-
-    def expect_download(self, *, timeout: float) -> "FakeDownloadTriggerFailureWaiter":
-        assert timeout == DOWNLOAD_START_TIMEOUT_MS
-        return FakeDownloadTriggerFailureWaiter()
-
+class FakeDownloadTriggerFailurePage(FakeDownloadingPage):
     def evaluate(self, expression: str, payload: object) -> dict[str, object]:
         self.evaluate_payload = payload
         return {"ok": False, "reason": "File row not found after scrolling"}
-
-
-class FakeDownloadTriggerFailureWaiter:
-    def __enter__(self) -> "FakeDownloadTriggerFailureWaiter":
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: object,
-    ) -> None:
-        return None
-
-    @property
-    def value(self) -> object:
-        raise AssertionError("download value should not be read after trigger failure")
 
 
 class FakeDownload:
@@ -1668,39 +1686,15 @@ class FakeDownload:
         self.save_as_target = target
 
 
-class FakeDownloadWaiter:
+class FakeDownloadPage(FakeDownloadingPage):
     def __init__(self, download: FakeDownload) -> None:
+        super().__init__()
         self._download = download
-
-    def __enter__(self) -> "FakeDownloadWaiter":
-        return self
-
-    def __exit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: object,
-    ) -> None:
-        return None
-
-    @property
-    def value(self) -> FakeDownload:
-        return self._download
-
-
-class FakeDownloadPage:
-    def __init__(self, download: FakeDownload) -> None:
-        self._download = download
-        self.evaluate_payload: object | None = None
-        self.context = FakeContext([self])
-
-    def expect_download(self, *, timeout: float) -> FakeDownloadWaiter:
-        assert timeout == DOWNLOAD_START_TIMEOUT_MS
-        return FakeDownloadWaiter(self._download)
 
     def evaluate(self, expression: str, payload: object) -> dict[str, object]:
-        self.evaluate_payload = payload
-        return {"ok": True}
+        for listener in list(self.listeners):
+            listener(self._download)
+        return super().evaluate(expression, payload)
 
 
 def _remote_file(file_name: str) -> RemoteFile:
@@ -1717,9 +1711,18 @@ class FakeHungPage:
 
     def __init__(self) -> None:
         self.url = "https://www.idrive.com/idrive/home/device/parent"
+        self.context = None
 
     def is_closed(self) -> bool:
         return False
+
+    def locator(self, _selector: str, **_kwargs: object) -> "FakeNoMatches":
+        return FakeNoMatches()
+
+
+class FakeNoMatches:
+    def count(self) -> int:
+        return 0
 
 
 def _patch_hang(monkeypatch: pytest.MonkeyPatch, settle_error: Exception) -> None:
@@ -1773,6 +1776,52 @@ def test_load_folder_reports_a_hang_instead_of_grinding_the_retry_window(
             allow_interactive_login=False,
             expected_folder_name="child",
         )
+
+
+class FakeTwoFactorPage(FakeHungPage):
+    """Redirected to IDrive's 2FA page, showing the OTP-limit banner."""
+
+    def __init__(self) -> None:
+        self.url = "https://www.idrive.com/idrive/login/loginForm"
+        self.context = None
+
+    def locator(self, _selector: str, **_kwargs: object) -> "FakeNoMatches":
+        return FakeMatch()
+
+
+class FakeMatch(FakeNoMatches):
+    def count(self) -> int:
+        return 1
+
+
+def test_load_folder_stops_at_once_when_idrive_wants_a_new_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # On the 2FA page every load times out. Retrying, or restarting the browser
+    # as hung, reloads IDrive and can send another 2FA code each time, which is
+    # how a run reaches IDrive's OTP limit. The first failure must end the load.
+    navigations = 0
+
+    def count_navigation(*_args: object, **_kwargs: object) -> None:
+        nonlocal navigations
+        navigations += 1
+        raise FolderLoadTimeoutError("Timed out waiting for folder loader to finish")
+
+    monkeypatch.setattr(
+        "idrive_backup_helper.browser.downloads.download_page.navigate_to_folder_with_clicks",
+        count_navigation,
+    )
+
+    with pytest.raises(AuthenticationRequiredError, match="maximum count"):
+        ensure_folder_loaded_for_download(
+            cast(Page, FakeTwoFactorPage()),
+            target_url="https://www.idrive.com/idrive/home/device/parent/child",
+            timeout_ms=120_000,
+            allow_interactive_login=True,
+            expected_folder_name="child",
+        )
+
+    assert navigations == 1
 
 
 def test_load_folder_entries_propagates_a_hang_without_retrying_it(

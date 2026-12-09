@@ -51,6 +51,7 @@ from idrive_backup_helper.browser.engine import BrowserConfig, BrowserEngine
 from idrive_backup_helper.filesystem.listing import existing_entry_names
 from idrive_backup_helper.filesystem.moves import clear_staging_dir
 from idrive_backup_helper.filesystem.paths import staging_dir_for_destination
+from idrive_backup_helper.browser.session import raise_if_signed_out
 from idrive_backup_helper.runlog.console import log
 
 
@@ -414,6 +415,9 @@ def _process_folder_task(
             # fresh page (re-queuing this folder) or abort cleanly.
             raise
         except (OSError, RuntimeError) as error:
+            # A file that fails because IDrive signed out is blameless, and every
+            # later file would fail the same way: stop the run instead.
+            raise_if_signed_out(page)
             log(
                 "download-folder",
                 "Failed file download: {file_name} ({error})",

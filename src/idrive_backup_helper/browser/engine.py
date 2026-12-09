@@ -20,6 +20,7 @@ from playwright.sync_api import (
     Playwright,
     sync_playwright,
 )
+from idrive_backup_helper.browser.web_trust import watch_web_trust
 from idrive_backup_helper.runlog.console import log
 
 DEFAULT_BROWSER_DEBUG_URL = "http://127.0.0.1:9222"
@@ -268,13 +269,15 @@ class BrowserEngine:
                 profile_dir=self._config.profile_dir,
                 staging_dir=self._config.staging_dir,
             )
-            return playwright.chromium.launch_persistent_context(
+            owned_context = playwright.chromium.launch_persistent_context(
                 user_data_dir=str(self._config.profile_dir),
                 executable_path=str(chromium_executable),
                 headless=self._config.headless,
                 accept_downloads=True,
                 downloads_path=str(self._config.staging_dir),
             )
+            watch_web_trust(owned_context)
+            return owned_context
 
         self._browser = self._connect_or_launch_browser(playwright)
         browser_context = self._default_browser_context(self._browser)
@@ -283,6 +286,7 @@ class BrowserEngine:
             "Using detached browser context with {pages_count} existing page(s)",
             pages_count=len(browser_context.pages),
         )
+        watch_web_trust(browser_context)
         return browser_context
 
     def __exit__(
@@ -525,6 +529,7 @@ class BrowserEngine:
             )
             browser_context = self._default_browser_context(browser)
             browser_context.set_default_timeout(self._config.timeout_ms)
+            watch_web_trust(browser_context)
             page = browser_context.new_page()
         except (Error, RuntimeError) as error:
             log("browser-session", "Reattaching over CDP failed: {error}", error=error)

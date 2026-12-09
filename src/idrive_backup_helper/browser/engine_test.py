@@ -35,9 +35,13 @@ class FakeBrowserContext:
         self.pages = [self.page]
         self.new_page_calls = 0
         self.new_page_error = new_page_error
+        self.handlers: list[tuple[str, object]] = []
 
     def set_default_timeout(self, timeout_ms: int) -> None:
         self.timeout_ms = timeout_ms
+
+    def on(self, event: str, handler: object) -> None:
+        self.handlers.append((event, handler))
 
     def new_page(self) -> FakePage:
         self.new_page_calls += 1

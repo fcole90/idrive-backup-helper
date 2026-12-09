@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from idrive_backup_helper.browser.downloads import download_run
+from idrive_backup_helper.browser.session import AuthenticationRequiredError
 from idrive_backup_helper.browser.downloads.download_models import (
     DownloadedFile,
     RemoteEntries,
@@ -88,6 +89,7 @@ def fake_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(download_run, "BrowserEngine", FakeBrowserEngine)
     monkeypatch.setattr(download_run, "load_folder_entries_with_retry", _fake_entries)
     monkeypatch.setattr(download_run, "ensure_folder_loaded_for_download", _no_op)
+    monkeypatch.setattr(download_run, "raise_if_signed_out", _no_op)
     monkeypatch.setattr(
         download_run, "transfer_remote_file_to_destination", _fake_transfer
     )
@@ -270,3 +272,22 @@ def test_profile_retry_without_a_manifest_fails_cleanly(
 
     assert main(["run", "--profile", "family", "--retry"]) == 2
     assert "No download manifest found for profile 'family'" in capsys.readouterr().err
+
+
+def test_a_sign_out_stops_the_run_instead_of_failing_every_file(
+    fake_repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def signed_out(_page: object) -> None:
+        raise AuthenticationRequiredError("IDrive signed this browser out.")
+
+    monkeypatch.setattr(download_run, "raise_if_signed_out", signed_out)
+
+    assert _run(fake_repo, "--with-anon-log") == 2
+
+    anon_log = next(default_anon_log_dir(fake_repo).glob("*.anon.ndjson"))
+    events = [json.loads(line) for line in anon_log.read_text().splitlines()]
+    kinds = [event.get("event") for event in events]
+    assert "run_failed" in kinds
+    # It stopped at the first failing file: the child folder never started.
+    assert kinds.count("file_failed") == 0
+    assert "signed this browser out" in capsys.readouterr().err

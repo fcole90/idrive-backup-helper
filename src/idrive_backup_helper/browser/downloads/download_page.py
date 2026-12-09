@@ -39,7 +39,11 @@ from idrive_backup_helper.browser.downloads.download_models import (
     RemoteFile,
     RemoteFolder,
 )
-from idrive_backup_helper.browser.session import ensure_authenticated_page
+from idrive_backup_helper.browser.session import (
+    AuthenticationRequiredError,
+    ensure_authenticated_page,
+    raise_if_signed_out,
+)
 from idrive_backup_helper.runlog.console import log
 
 # Settle polling backs off instead of waiting a fixed ~10s per folder: check at
@@ -80,6 +84,9 @@ FOLDER_OUTCOME_POLL_INTERVAL_MS = 500
 # Playwright event loop is not frozen for the whole interval.
 RETRY_SLEEP_SLICE_SECONDS = 1.0
 DOWNLOAD_START_TIMEOUT_MS = 60_000
+# While waiting for a download to start, look this often for IDrive asking for
+# a 2FA code instead, so the run stops within a second rather than a minute.
+DOWNLOAD_START_POLL_MS = 250
 # IDrive opens the file download in a throwaway tab. A successful download turns
 # the response into an attachment and the tab auto-closes; a rejected path
 # (server replies with a JSON error such as {"desc":"INVALID PATH"}) renders in
@@ -907,6 +914,8 @@ def _load_folder_with_retry(
                 target_url=target_url,
             )
             return
+        except AuthenticationRequiredError:
+            raise
         except FolderUnavailableError as error:
             # IDrive actively refused to open the folder. Give it only a few quick
             # tries (the error claims to be transient) and then re-raise so the
@@ -929,6 +938,10 @@ def _load_folder_with_retry(
             continue
         except Exception as error:
             last_error = error
+            # A page redirected to sign-in or 2FA fails folder loads as plain
+            # timeouts. Retrying (or restarting the browser as "hung") would
+            # reload IDrive and can send another 2FA code each time.
+            raise_if_signed_out(page)
             if _is_load_timeout(error):
                 timeout_failures += 1
             log(
@@ -1135,6 +1148,26 @@ def _close_leftover_download_tabs(context: BrowserContext, *, keep: Page) -> Non
         )
 
 
+def _wait_for_download_start(page: Page, started: list[Download]) -> Download:
+    """Wait for the triggered download, stopping as soon as IDrive asks for 2FA.
+
+    A download click can make IDrive check the IP address and send a 2FA code
+    instead of downloading. Waiting out the full timeout would only delay the
+    stop, so each poll checks for that first.
+    """
+    for _ in range(DOWNLOAD_START_TIMEOUT_MS // DOWNLOAD_START_POLL_MS):
+        if started:
+            return started[0]
+        raise_if_signed_out(page)
+        page.wait_for_timeout(DOWNLOAD_START_POLL_MS)
+    if started:
+        return started[0]
+    raise_if_signed_out(page)
+    raise PlaywrightTimeoutError(
+        f"Download did not start within {DOWNLOAD_START_TIMEOUT_MS}ms"
+    )
+
+
 def download_one_file(
     page: Page,
     remote_file: RemoteFile,
@@ -1149,20 +1182,26 @@ def download_one_file(
     )
 
     context = page.context
+    started: list[Download] = []
 
+    def on_download(download: Download) -> None:
+        started.append(download)
+
+    page.on("download", on_download)
     try:
-        with page.expect_download(timeout=DOWNLOAD_START_TIMEOUT_MS) as download_info:
-            trigger_result: object = page.evaluate(
-                script,
-                {
-                    "fileName": remote_file.file_name,
-                    "rowIndex": remote_file.row_index,
-                    "cooldownMs": cooldown_ms,
-                },
-            )
-            _ensure_trigger_result(trigger_result, remote_file.file_name)
-
-        download = download_info.value
+        trigger_result: object = page.evaluate(
+            script,
+            {
+                "fileName": remote_file.file_name,
+                "rowIndex": remote_file.row_index,
+                "cooldownMs": cooldown_ms,
+            },
+        )
+        _ensure_trigger_result(trigger_result, remote_file.file_name)
+        download = _wait_for_download_start(page, started)
+    except AuthenticationRequiredError:
+        _close_leftover_download_tabs(context, keep=page)
+        raise
     except PlaywrightTimeoutError as error:
         _close_leftover_download_tabs(context, keep=page)
         raise RuntimeError(
@@ -1185,6 +1224,8 @@ def download_one_file(
         # download tab open, but close defensively so no stray tab survives.
         _close_leftover_download_tabs(context, keep=page)
         raise
+    finally:
+        page.remove_listener("download", on_download)
 
     failure = download.failure()
     if failure is not None:
