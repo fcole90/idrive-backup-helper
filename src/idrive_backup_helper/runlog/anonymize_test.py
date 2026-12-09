@@ -166,3 +166,29 @@ def test_load_or_create_key_persists_one_key(tmp_path: Path) -> None:
 
     assert first == second
     assert len(first) == 32
+
+
+def test_short_names_are_scrubbed_from_error_text_as_whole_words() -> None:
+    # Names shorter than MIN_LITERAL_LENGTH used to be tokenized as fields but
+    # left raw inside error text, so "qf" leaked through a failure reason.
+    anonymizer = Anonymizer(b"k" * 32)
+    token = anonymizer.name("qf")
+    one_letter = anonymizer.name("x")
+
+    scrubbed = anonymizer.text("Download failed: qf (canceled); x too")
+
+    assert "qf" not in scrubbed
+    assert token in scrubbed
+    assert scrubbed.endswith(f"{one_letter} too")
+
+
+def test_short_names_do_not_break_words_or_tokens() -> None:
+    anonymizer = Anonymizer(b"k" * 32)
+    anonymizer.name("n")
+    anonymizer.name("ab")
+    long_token = anonymizer.name("Tax Return.pdf")
+
+    scrubbed = anonymizer.text(f"cannot abort: {long_token} has nothing")
+
+    # "ab" inside "abort" and "n" inside words and tokens stay as they were.
+    assert scrubbed == f"cannot abort: {long_token} has nothing"

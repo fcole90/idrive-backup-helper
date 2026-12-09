@@ -101,6 +101,10 @@ class Anonymizer:
         self._key = key
         self._literals: dict[str, str] = {}
         self._literal_re: re.Pattern[str] | None = None
+        # Names too short to replace as substrings (a 2-letter name would hit
+        # inside ordinary words), replaced only as whole words instead.
+        self._short_literals: dict[str, str] = {}
+        self._short_literal_re: re.Pattern[str] | None = None
         for path in private_paths:
             self.path(path)
             self.path(str(path).replace("\\", "/"))
@@ -112,7 +116,12 @@ class Anonymizer:
         return digest.hexdigest()[:TOKEN_HEX_LENGTH]
 
     def _remember(self, raw: str, replacement: str) -> None:
-        if len(raw) < MIN_LITERAL_LENGTH or raw == replacement:
+        if raw == replacement:
+            return
+        if len(raw) < MIN_LITERAL_LENGTH:
+            if self._short_literals.get(raw) != replacement:
+                self._short_literals[raw] = replacement
+                self._short_literal_re = None
             return
         if self._literals.get(raw) != replacement:
             self._literals[raw] = replacement
@@ -224,6 +233,19 @@ class Anonymizer:
             )
         return self._literal_re
 
+    def _short_literal_pattern(self) -> re.Pattern[str] | None:
+        if not self._short_literals:
+            return None
+        if self._short_literal_re is None:
+            alternatives = sorted(self._short_literals, key=len, reverse=True)
+            # Whole words only, and never the prefix letter of a token ("n~").
+            self._short_literal_re = re.compile(
+                r"(?<![\w~])(?:"
+                + "|".join(re.escape(literal) for literal in alternatives)
+                + r")(?![\w~])"
+            )
+        return self._short_literal_re
+
     def text(self, value: str) -> str:
         """Scrub free text such as an error message or website reply."""
         text = value[:MAX_TEXT_LENGTH]
@@ -232,6 +254,11 @@ class Anonymizer:
         literal_re = self._literal_pattern()
         if literal_re is not None:
             text = literal_re.sub(lambda m: self._literals[m.group(0)], text)
+        short_literal_re = self._short_literal_pattern()
+        if short_literal_re is not None:
+            text = short_literal_re.sub(
+                lambda m: self._short_literals[m.group(0)], text
+            )
         text = _URL_RE.sub(lambda m: self.url(m.group(0)), text)
         text = _EMAIL_RE.sub(lambda m: self.name(m.group(0), prefix="e"), text)
         text = _UNC_PATH_RE.sub(lambda m: self.path(m.group(0)), text)

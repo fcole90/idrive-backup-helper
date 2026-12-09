@@ -49,7 +49,9 @@ async ({ fileName, rowIndex, cooldownMs }) => {
   }
 
   if (!targetRow) {
-    return { ok: false, reason: `File row not found after scrolling: ${fileName}` };
+    // The reason leaves out the name: the caller logs it as its own field, and
+    // a name inside free text is harder to anonymize.
+    return { ok: false, reason: "File row not found after scrolling" };
   }
 
   targetRow.scrollIntoView({ block: "center" });
@@ -59,7 +61,7 @@ async ({ fileName, rowIndex, cooldownMs }) => {
     targetRow.querySelector(".file_menu_list a img") ||
     targetRow.querySelector(".file_menu_list a");
   if (!menuTrigger) {
-    return { ok: false, reason: `File menu not found: ${fileName}` };
+    return { ok: false, reason: "File menu not found" };
   }
 
   forceClick(menuTrigger);
@@ -68,7 +70,7 @@ async ({ fileName, rowIndex, cooldownMs }) => {
   const downloadButton = document.querySelector("ul#content.menu_inside .file_menu_download");
   if (!downloadButton || window.getComputedStyle(downloadButton).display === "none") {
     forceClick(document.body);
-    return { ok: false, reason: `Download action unavailable: ${fileName}` };
+    return { ok: false, reason: "Download action unavailable" };
   }
 
   const parentLi = downloadButton.closest("li");
