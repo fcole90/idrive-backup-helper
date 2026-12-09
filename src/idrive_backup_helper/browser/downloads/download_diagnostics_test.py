@@ -151,7 +151,7 @@ def test_browser_cmdline_markers_are_chrome_specific_switches() -> None:
     markers = browser_cmdline_markers(Path("/data/profile"), "http://127.0.0.1:9222")
 
     assert markers == [
-        "--user-data-dir=/data/profile",
+        f"--user-data-dir={Path('/data/profile')}",
         "--remote-debugging-port=9222",
     ]
 
@@ -159,4 +159,4 @@ def test_browser_cmdline_markers_are_chrome_specific_switches() -> None:
 def test_browser_cmdline_markers_without_debug_url_only_match_profile() -> None:
     markers = browser_cmdline_markers(Path("/data/profile"), None)
 
-    assert markers == ["--user-data-dir=/data/profile"]
+    assert markers == [f"--user-data-dir={Path('/data/profile')}"]
