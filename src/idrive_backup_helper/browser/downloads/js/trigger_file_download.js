@@ -36,15 +36,23 @@ async ({ fileName, rowIndex, cooldownMs }) => {
     targetRow = findTargetRow();
   }
 
+  // Rows arrive as the list scrolls; see click_folder_by_name.js. Stop only
+  // when the bottom stays put with no new rows across a few pauses.
+  const rowCount = () => document.querySelectorAll("#file_list_container > li").length;
+  const atBottom = () =>
+    Math.ceil(scrollingEl.scrollTop + window.innerHeight) >= scrollingEl.scrollHeight - 10;
   let scrollAttempts = 0;
-  while (!targetRow && scrollAttempts < 40) {
+  let idleSince = null;
+  while (!targetRow && scrollAttempts < 2000 && !(idleSince !== null && Date.now() - idleSince >= 3000)) {
+    const rowsBefore = rowCount();
     window.scrollBy(0, 900);
     await sleep(250);
     targetRow = findTargetRow();
     scrollAttempts += 1;
-
-    if (Math.ceil(scrollingEl.scrollTop + window.innerHeight) >= scrollingEl.scrollHeight - 10) {
-      break;
+    if (atBottom() && rowCount() === rowsBefore) {
+      idleSince = idleSince ?? Date.now();
+    } else {
+      idleSince = null;
     }
   }
 

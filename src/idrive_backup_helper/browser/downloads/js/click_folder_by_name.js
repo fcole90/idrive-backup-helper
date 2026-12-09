@@ -35,21 +35,41 @@ async ({ folderName, folderNameCandidates, settleMinMs, settleMaxMs }) => {
     return targetRow.querySelector("a.fldr") || targetRow.querySelector(".file_name a") || targetRow;
   };
 
+  // IDrive appends rows as the list scrolls (about 50 at a time), so a folder
+  // with thousands of entries needs many scrolls, and reaching the bottom only
+  // means the list is complete once no new rows arrive after a pause. A fixed
+  // scroll count reached only part of a 2,989-entry folder, and stopping at the
+  // first bottom gave up while IDrive was still appending.
+  const rowCount = () => document.querySelectorAll("#file_list_container > li").length;
+  const atBottom = () =>
+    Math.ceil(scrollingEl.scrollTop + window.innerHeight) >= scrollingEl.scrollHeight - 10;
+  const listEndIdleMs = 3000;
+  const maxScrolls = 2000;
+
   let folderTrigger = findFolderTrigger();
   let scrollAttempts = 0;
-  while (!folderTrigger && scrollAttempts < 80) {
+  let idleSince = null;
+  const listEnded = () => idleSince !== null && Date.now() - idleSince >= listEndIdleMs;
+  while (!folderTrigger && scrollAttempts < maxScrolls && !listEnded()) {
+    const rowsBefore = rowCount();
     window.scrollBy(0, 700 + Math.floor(Math.random() * 500));
     await sleep(randomDelay());
     folderTrigger = findFolderTrigger();
     scrollAttempts += 1;
-
-    if (Math.ceil(scrollingEl.scrollTop + window.innerHeight) >= scrollingEl.scrollHeight - 10) {
-      break;
+    if (atBottom() && rowCount() === rowsBefore) {
+      idleSince = idleSince ?? Date.now();
+    } else {
+      idleSince = null;
     }
   }
 
   if (!folderTrigger) {
-    return { ok: false, reason: `Folder row not found after scrolling: ${candidateNames.join(" or ")}` };
+    return {
+      ok: false,
+      reason: `Folder row not found after scrolling: ${candidateNames.join(" or ")} ` +
+        `(${rowCount()} row(s) loaded, ${scrollAttempts} scroll(s), ` +
+        `${listEnded() ? "list end reached" : "scroll limit reached"})`,
+    };
   }
 
   // IDrive shows the folder-open failure ("There is some problem. Try later.") in
