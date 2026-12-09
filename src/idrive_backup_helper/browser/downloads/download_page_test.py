@@ -2000,3 +2000,25 @@ def test_name_check_reads_the_last_breadcrumb_not_any(
         _ensure_expected_folder_loaded(cast(Page, FakeStaleParentPage()), "cities")
 
     _ensure_expected_folder_loaded(cast(Page, FakeStaleParentPage()), "diskcache")
+
+
+def test_waits_longer_when_the_tab_url_is_already_on_the_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Seen on the Alienware: a folder with about 3,000 subfolders kept the
+    # parent's view for 25-30 s after the click while the tab URL named it.
+    module = "idrive_backup_helper.browser.downloads.download_page"
+    reads: list[int] = []
+
+    def slow_breadcrumb(_page: object) -> list[str]:
+        reads.append(1)
+        return ["F", "cities", "big"] if len(reads) >= 3 else ["F", "cities"]
+
+    monkeypatch.setattr(f"{module}._read_breadcrumb_titles", slow_breadcrumb)
+    monkeypatch.setattr(f"{module}._read_error_banner_text", _no_banner)
+    monkeypatch.setattr(f"{module}.FOLDER_OUTCOME_POLL_MS", 0)
+
+    page = FakeStaleParentPage()
+    page.url = "https://www.idrive.com/idrive/home/d/F/cities/big/"
+    _ensure_expected_folder_loaded(cast(Page, page), "big")
+    assert len(reads) == 3

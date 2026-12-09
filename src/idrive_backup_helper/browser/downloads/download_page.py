@@ -25,6 +25,7 @@ from idrive_backup_helper.browser.downloads.download_cache import (
     write_folder_entries_cache,
 )
 from idrive_backup_helper.browser.downloads.folder_urls import (
+    expected_name_from_url,
     IDRIVE_HOME_PATH,
     IDRIVE_HOST_NAMES,
     is_direct_child_url,
@@ -80,6 +81,10 @@ FOLDER_UNAVAILABLE_RETRY_INTERVAL_MS = 3_000
 # that did not settle onto the target; a healthy folder matches on the first read.
 FOLDER_OUTCOME_POLL_MS = 5_000
 FOLDER_OUTCOME_POLL_INTERVAL_MS = 500
+# When the tab URL already names the target but the view is still the parent's,
+# IDrive is still fetching the listing: a folder with about 3,000 subfolders took
+# 25-30 s to redraw. Keep waiting that long before calling it a load miss.
+FOLDER_PENDING_LOAD_POLL_MS = 90_000
 # Backoff between retries is slept in short slices (page-independent time.sleep)
 # so a mid-wait browser close is noticed promptly and the cooperatively-scheduled
 # Playwright event loop is not frozen for the whole interval.
@@ -399,7 +404,9 @@ def _ensure_expected_folder_loaded(
     # IDrive's error banner (a folder it refuses to open, possibly rendered a beat
     # after the click script's short poll already returned). A healthy folder is
     # already there on the first read and returns without waiting.
-    deadline = time.monotonic() + (FOLDER_OUTCOME_POLL_MS / 1000)
+    started = time.monotonic()
+    deadline = started + (FOLDER_OUTCOME_POLL_MS / 1000)
+    pending_logged = False
     breadcrumb_titles: list[str] = []
     while True:
         breadcrumb_titles = _read_breadcrumb_titles(page)
@@ -416,7 +423,19 @@ def _ensure_expected_folder_loaded(
             )
 
         if time.monotonic() >= deadline:
-            break
+            if (
+                pending_logged
+                or expected_name_from_url(page.url) != expected_folder_name
+            ):
+                break
+            pending_logged = True
+            deadline = started + (FOLDER_PENDING_LOAD_POLL_MS / 1000)
+            log(
+                "download-folder",
+                "Folder '{expected_folder_name}' is still loading (tab URL is on it, view is not); waiting up to {poll_seconds}s",
+                expected_folder_name=expected_folder_name,
+                poll_seconds=FOLDER_PENDING_LOAD_POLL_MS // 1000,
+            )
         page.wait_for_timeout(FOLDER_OUTCOME_POLL_INTERVAL_MS)
 
     # Neither the folder nor the banner appeared within the window: treat as an
@@ -428,7 +447,7 @@ def _ensure_expected_folder_loaded(
         "download-folder",
         "Folder '{expected_folder_name}' did not load and no error banner appeared within {poll_seconds}s. Tab URL: {page_url}; breadcrumb: {breadcrumb_path}",
         expected_folder_name=expected_folder_name,
-        poll_seconds=FOLDER_OUTCOME_POLL_MS // 1000,
+        poll_seconds=round(time.monotonic() - started),
         page_url=page.url,
         breadcrumb_path=joined_titles,
     )
