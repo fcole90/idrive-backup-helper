@@ -5,6 +5,7 @@ import pytest
 
 from idrive_backup_helper.filesystem import moves
 from idrive_backup_helper.filesystem.moves import (
+    clear_driver_temp_dir,
     clear_staging_dir,
     move_download_to_destination,
 )
@@ -137,13 +138,17 @@ def test_clear_staging_dir_is_noop_when_missing(tmp_path: Path) -> None:
     assert clear_staging_dir(tmp_path / "does-not-exist") == []
 
 
-def test_clear_staging_dir_empties_the_driver_temp_dir(tmp_path: Path) -> None:
-    staging_dir = tmp_path / "staging"
-    artifacts_dir = staging_dir / ".playwright-tmp" / "playwright-artifacts-abc"
+def test_clear_driver_temp_dir_removes_leftover_artifacts(tmp_path: Path) -> None:
+    driver_temp_dir = tmp_path / "playwright-tmp"
+    artifacts_dir = driver_temp_dir / "playwright-artifacts-abc"
     artifacts_dir.mkdir(parents=True)
     (artifacts_dir / "guid-1").write_text("partial", encoding="utf-8")
 
-    removed = clear_staging_dir(staging_dir)
+    removed = clear_driver_temp_dir(driver_temp_dir)
 
-    assert removed == [".playwright-tmp/playwright-artifacts-abc"]
-    assert list((staging_dir / ".playwright-tmp").iterdir()) == []
+    assert removed == ["playwright-artifacts-abc"]
+    assert list(driver_temp_dir.iterdir()) == []
+
+
+def test_clear_driver_temp_dir_is_noop_when_missing(tmp_path: Path) -> None:
+    assert clear_driver_temp_dir(tmp_path / "does-not-exist") == []

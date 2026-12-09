@@ -106,9 +106,16 @@ def migrate_private_layout(repo_root: Path) -> list[tuple[Path, Path]]:
 
 
 STAGING_DIR_NAME = ".idrive-staging"
-# Inside the staging dir: the Playwright driver's temp dir, where downloads are
-# written before they are staged.
-DRIVER_TEMP_DIR_NAME = ".playwright-tmp"
+# The Playwright driver's temp dir, where downloads are written while they run.
+DRIVER_TEMP_DIR_NAME = "playwright-tmp"
+
+
+def driver_temp_dir_for_profile(profile_dir: Path) -> Path:
+    # Beside the browser profile, so on the local disk under secrets/: not the
+    # system temp dir, which can be a small RAM-backed tmpfs, and not the
+    # destination, which can be a slow external disk (NTFS on Linux) that a
+    # download in progress, or one left behind by a killed run, would clog.
+    return profile_dir.parent / DRIVER_TEMP_DIR_NAME
 
 
 def staging_dir_for_destination(destination: Path) -> Path:

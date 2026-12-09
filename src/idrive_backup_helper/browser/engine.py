@@ -23,7 +23,7 @@ from playwright.sync_api import (
     sync_playwright,
 )
 from idrive_backup_helper.browser.web_trust import watch_web_trust
-from idrive_backup_helper.filesystem.paths import DRIVER_TEMP_DIR_NAME
+from idrive_backup_helper.filesystem.paths import driver_temp_dir_for_profile
 from idrive_backup_helper.runlog.console import log
 
 DEFAULT_BROWSER_DEBUG_URL = "http://127.0.0.1:9222"
@@ -53,10 +53,6 @@ _PROC_GONE = (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess)
 DRIVER_TEMP_ENV_NAMES = ("TMPDIR", "TEMP", "TMP")
 
 
-def driver_temp_dir_for_staging(staging_dir: Path) -> Path:
-    return staging_dir / DRIVER_TEMP_DIR_NAME
-
-
 @contextmanager
 def _driver_temp_dir(temp_dir: Path) -> Generator[None]:
     # Over CDP, Playwright saves every download into its driver's temp dir
@@ -64,7 +60,7 @@ def _driver_temp_dir(temp_dir: Path) -> Generator[None]:
     # machine where /tmp is a small RAM-backed tmpfs, a large file fills it and
     # Chromium cancels the download (seen at ~3 GB of a 3.73 GB file). The driver
     # copies our environment once, when it starts, so pointing these variables
-    # at the destination volume for that moment moves every download there.
+    # at a dir on the local disk for that moment moves every download there.
     temp_dir.mkdir(parents=True, exist_ok=True)
     previous = {name: os.environ.get(name) for name in DRIVER_TEMP_ENV_NAMES}
     for name in DRIVER_TEMP_ENV_NAMES:
@@ -280,7 +276,7 @@ class BrowserEngine:
         self._config.profile_dir.mkdir(parents=True, exist_ok=True)
         self._config.staging_dir.mkdir(parents=True, exist_ok=True)
 
-        driver_temp_dir = driver_temp_dir_for_staging(self._config.staging_dir)
+        driver_temp_dir = driver_temp_dir_for_profile(self._config.profile_dir)
         log(
             "browser-session",
             "Playwright driver temp dir (downloads land here first): {driver_temp_dir}",

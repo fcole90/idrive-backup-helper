@@ -3,8 +3,6 @@ import os
 import shutil
 from pathlib import Path
 
-from idrive_backup_helper.filesystem.paths import DRIVER_TEMP_DIR_NAME
-
 # WinError 17 (ERROR_NOT_SAME_DEVICE) is the Windows equivalent of POSIX EXDEV:
 # os.replace raises it when source and destination live on different drives.
 _WINDOWS_CROSS_DEVICE_ERROR = 17
@@ -56,9 +54,6 @@ def clear_staging_dir(staging_dir: Path) -> list[str]:
 
     removed_names: list[str] = []
     for entry in staging_dir.iterdir():
-        if entry.name == DRIVER_TEMP_DIR_NAME and entry.is_dir():
-            removed_names.extend(_clear_driver_temp_dir(entry))
-            continue
         try:
             entry.unlink()
         except OSError:
@@ -67,9 +62,13 @@ def clear_staging_dir(staging_dir: Path) -> list[str]:
     return removed_names
 
 
-def _clear_driver_temp_dir(driver_temp_dir: Path) -> list[str]:
+def clear_driver_temp_dir(driver_temp_dir: Path) -> list[str]:
     # A driver that was killed leaves its playwright-artifacts-* dir behind, with
-    # any partial download in it; on the destination volume that can be gigabytes.
+    # any partial download in it: that can be gigabytes. Best-effort at run start,
+    # like clear_staging_dir.
+    if not driver_temp_dir.exists():
+        return []
+
     removed_names: list[str] = []
     for entry in driver_temp_dir.iterdir():
         try:
@@ -79,5 +78,5 @@ def _clear_driver_temp_dir(driver_temp_dir: Path) -> list[str]:
                 entry.unlink()
         except OSError:
             continue
-        removed_names.append(f"{driver_temp_dir.name}/{entry.name}")
+        removed_names.append(entry.name)
     return removed_names

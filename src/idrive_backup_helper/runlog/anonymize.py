@@ -33,7 +33,7 @@ SAFE_PATH_SEGMENTS = frozenset(
         "browser-state",
         "idrive-chromium",
         ".idrive-staging",
-        ".playwright-tmp",
+        "playwright-tmp",
     }
 )
 SAFE_URL_SEGMENTS = frozenset(

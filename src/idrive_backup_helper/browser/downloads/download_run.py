@@ -49,8 +49,14 @@ from idrive_backup_helper.browser.downloads.download_transfer import (
 )
 from idrive_backup_helper.browser.engine import BrowserConfig, BrowserEngine
 from idrive_backup_helper.filesystem.listing import existing_entry_names
-from idrive_backup_helper.filesystem.moves import clear_staging_dir
-from idrive_backup_helper.filesystem.paths import staging_dir_for_destination
+from idrive_backup_helper.filesystem.moves import (
+    clear_driver_temp_dir,
+    clear_staging_dir,
+)
+from idrive_backup_helper.filesystem.paths import (
+    driver_temp_dir_for_profile,
+    staging_dir_for_destination,
+)
 from idrive_backup_helper.browser.downloads.folder_urls import (
     expected_name_from_url,
     normalized_folder_url,
@@ -488,6 +494,15 @@ def download_current_folder(
             "Cleared {cleared_staging_count} leftover staging file(s) in {staging_dir}",
             cleared_staging_count=len(cleared_staging),
             staging_dir=staging_dir,
+        )
+    driver_temp_dir = driver_temp_dir_for_profile(profile_dir)
+    cleared_driver_temp = clear_driver_temp_dir(driver_temp_dir)
+    if cleared_driver_temp:
+        log(
+            "download-folder",
+            "Cleared {cleared_count} leftover download artifact(s) in {driver_temp_dir}",
+            cleared_count=len(cleared_driver_temp),
+            driver_temp_dir=driver_temp_dir,
         )
     config = BrowserConfig(
         profile_dir=profile_dir,

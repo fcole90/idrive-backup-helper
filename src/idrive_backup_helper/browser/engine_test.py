@@ -487,13 +487,13 @@ class EnvRecordingPlaywrightContext(FakePlaywrightContext):
         return super().__enter__()
 
 
-def test_browser_engine_starts_the_driver_with_its_temp_dir_on_the_staging_volume(
+def test_browser_engine_starts_the_driver_with_its_temp_dir_beside_the_profile(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     # Over CDP, downloads land in the driver's temp dir first; a small tmpfs
-    # /tmp there cancels large files, so the driver must start pointed at the
-    # destination volume, and our own environment must be left as it was.
+    # /tmp cancels large files, so the driver must start pointed at a dir beside
+    # the browser profile, and our own environment must be left as it was.
     monkeypatch.setenv("TMPDIR", "/original-tmp")
     monkeypatch.delenv("TEMP", raising=False)
     monkeypatch.delenv("TMP", raising=False)
@@ -504,10 +504,10 @@ def test_browser_engine_starts_the_driver_with_its_temp_dir_on_the_staging_volum
         "idrive_backup_helper.browser.engine.sync_playwright",
         lambda: playwright_context,
     )
-    staging_dir = tmp_path / "downloads"
+    profile_dir = tmp_path / "browser-state" / "idrive-chromium"
     config = BrowserConfig(
-        profile_dir=tmp_path / "profile",
-        staging_dir=staging_dir,
+        profile_dir=profile_dir,
+        staging_dir=tmp_path / "downloads",
         headless=False,
         timeout_ms=1234,
         browser_debug_url="http://127.0.0.1:9222",
@@ -520,10 +520,10 @@ def test_browser_engine_starts_the_driver_with_its_temp_dir_on_the_staging_volum
         assert os.environ.get("TEMP") is None
         assert os.environ.get("TMP") is None
 
-    expected = str(staging_dir / ".playwright-tmp")
+    expected = str(tmp_path / "browser-state" / "playwright-tmp")
     assert playwright_context.env_at_start == {
         "TMPDIR": expected,
         "TEMP": expected,
         "TMP": expected,
     }
-    assert (staging_dir / ".playwright-tmp").is_dir()
+    assert (tmp_path / "browser-state" / "playwright-tmp").is_dir()
