@@ -130,7 +130,15 @@ Start or attach to the persistent session:
 uv run main browse
 ```
 
-The browser profile is stored under `.agents/local/secrets/idrive/browser-state/idrive-chromium`. Raw progress logs, manifests, crash reports, and the folder cache go to `.agents/local/secrets/idrive/runs/`. Both sit under a `secrets/` folder that the repo's agent policy blocks, because they name your files, folders, and IDrive URLs. The first command after upgrading moves them there from their old place under `.agents/local/playground/`. If both the old and the new folder hold files, the command stops; close any Chromium the tool started before upgrading, then merge them with `uv run python scripts/migrate-private-layout.py --dry-run` (drop `--dry-run` to apply, and add `--keep-profile old` or `new` when both hold a browser profile; the profile not kept is set aside, not deleted). Once the session is open, `download-folder` and `retry-manifest` will attach to it automatically when `--headed` is set.
+The browser profile is stored under `.agents/local/secrets/idrive/browser-state/idrive-chromium`. Raw progress logs, manifests, crash reports, and the folder cache go to `.agents/local/secrets/idrive/runs/`. Both sit under a `secrets/` folder that the repo's agent policy blocks, because they name your files, folders, and IDrive URLs. The first command after upgrading moves them there from their old place under `.agents/local/playground/`. If both the old and the new folder hold files, the command stops. Preview the merge with `uv run main migrate-layout --dry-run`, then apply it with `uv run main migrate-layout --stop-browser --keep-profile old`. `--stop-browser` first stops any Chromium the tool started, including one from before the upgrade. `--keep-profile` (`old` or `new`) is needed only when both folders hold a browser profile; the one not kept is set aside, not deleted. Once the session is open, `download-folder` and `retry-manifest` will attach to it automatically when `--headed` is set.
+
+To stop the background session, on Windows and Linux alike:
+
+```sh
+uv run main stop-browser          # add --list to only print its pids
+```
+
+It stops only Chromium processes running on this tool's profile, never your own browser.
 
 Use `--browser-debug-url <URL>` on any command to attach to a different Chromium remote debugging endpoint.
 
@@ -177,6 +185,8 @@ uv run main verify-manifest       # Check which files from a manifest are still 
 uv run main retry-manifest        # Re-download only the missing files
 uv run main config save|list|show # Save a download-folder run as a named profile
 uv run main run --profile NAME    # Run a saved profile (add --retry for missing files)
+uv run main stop-browser          # Stop the background browser session
+uv run main migrate-layout        # Merge pre-upgrade private folders into secrets/
 ```
 
 ## Development

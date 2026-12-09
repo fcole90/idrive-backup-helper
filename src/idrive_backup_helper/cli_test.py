@@ -189,3 +189,77 @@ def test_migration_moves_the_legacy_profile_when_no_old_chromium_runs(
 
     assert browser_profile_dir(tmp_path).exists()
     assert not legacy_browser_profile_dir(tmp_path).exists()
+
+
+def test_migrate_layout_merges_even_when_the_automatic_move_would_stop(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    old_profile = legacy_browser_profile_dir(tmp_path)
+    old_profile.mkdir(parents=True)
+    (old_profile / "Cookies").write_text("old", encoding="utf-8")
+    browser_profile_dir(tmp_path).mkdir(parents=True)
+    (browser_profile_dir(tmp_path) / "Cookies").write_text("new", encoding="utf-8")
+
+    def no_processes(_profile_dir: Path) -> list[SimpleNamespace]:
+        return []
+
+    monkeypatch.setattr(cli, "find_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(cli, "browser_processes_on_profile", no_processes)
+
+    assert cli.main(["migrate-layout"]) == 2
+    assert cli.main(["migrate-layout", "--keep-profile", "old"]) == 0
+
+    assert (browser_profile_dir(tmp_path) / "Cookies").read_text() == "old"
+    assert not old_profile.exists()
+
+
+def test_stop_browser_stops_both_profiles_without_running_the_migration(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The automatic migration refuses to run while an old Chromium is up, so
+    # stop-browser must work before it.
+    running = {legacy_browser_profile_dir(tmp_path): [SimpleNamespace(pid=7)]}
+    stopped: list[Path] = []
+
+    def fake_processes(profile_dir: Path) -> list[SimpleNamespace]:
+        return running.get(profile_dir, [])
+
+    def fake_terminate(profile_dir: Path) -> int:
+        stopped.append(profile_dir)
+        return len(running.pop(profile_dir, []))
+
+    monkeypatch.setattr(cli, "find_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(cli, "browser_processes_on_profile", fake_processes)
+    monkeypatch.setattr(cli, "terminate_browser_processes_on_profile", fake_terminate)
+
+    assert cli.main(["stop-browser", "--list"]) == 0
+    assert stopped == []
+    assert cli.main(["stop-browser"]) == 0
+    assert set(stopped) == {
+        legacy_browser_profile_dir(tmp_path),
+        browser_profile_dir(tmp_path),
+    }
+
+
+def test_migrate_layout_refuses_a_running_browser_unless_told_to_stop_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    old_profile = legacy_browser_profile_dir(tmp_path)
+    old_profile.mkdir(parents=True)
+    (old_profile / "Cookies").write_text("old", encoding="utf-8")
+    running = {old_profile: [SimpleNamespace(pid=7)]}
+
+    def fake_processes(profile_dir: Path) -> list[SimpleNamespace]:
+        return running.get(profile_dir, [])
+
+    def fake_terminate(profile_dir: Path) -> int:
+        return len(running.pop(profile_dir, []))
+
+    monkeypatch.setattr(cli, "find_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(cli, "browser_processes_on_profile", fake_processes)
+    monkeypatch.setattr(cli, "terminate_browser_processes_on_profile", fake_terminate)
+
+    assert cli.main(["migrate-layout"]) == 2
+    assert old_profile.exists()
+    assert cli.main(["migrate-layout", "--stop-browser"]) == 0
+    assert (browser_profile_dir(tmp_path) / "Cookies").read_text() == "old"

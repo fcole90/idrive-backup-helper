@@ -79,7 +79,7 @@ def remove_empty_tree(path: Path) -> None:
         os.rmdir(dir_path)
 
 
-MERGE_SCRIPT_COMMAND = "uv run python scripts/migrate-private-layout.py"
+MERGE_COMMAND = "uv run main migrate-layout"
 
 
 def migrate_private_layout(repo_root: Path) -> list[tuple[Path, Path]]:
@@ -87,7 +87,7 @@ def migrate_private_layout(repo_root: Path) -> list[tuple[Path, Path]]:
 
     Returns the (old, new) pairs that moved. A new folder with no files counts
     as missing. Raises when both the old and the new folder hold files, rather
-    than merging or overwriting either; the merge script handles that case.
+    than merging or overwriting either; `migrate-layout` handles that case.
     """
     moved: list[tuple[Path, Path]] = []
     for old, new in legacy_moves(repo_root):
@@ -96,7 +96,7 @@ def migrate_private_layout(repo_root: Path) -> list[tuple[Path, Path]]:
         if new.exists() and not is_empty_tree(new):
             raise RuntimeError(
                 f"Both {old.relative_to(repo_root)} and {new.relative_to(repo_root)} "
-                f"hold files. Merge them with: {MERGE_SCRIPT_COMMAND} --dry-run"
+                f"hold files. Merge them with: {MERGE_COMMAND} --dry-run"
             )
         remove_empty_tree(new)
         new.parent.mkdir(parents=True, exist_ok=True)

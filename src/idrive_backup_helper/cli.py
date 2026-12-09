@@ -13,11 +13,16 @@ from idrive_backup_helper.browser.downloads.downloads import (
 from idrive_backup_helper.browser.engine import (
     DEFAULT_BROWSER_DEBUG_URL,
     browser_processes_on_profile,
+    terminate_browser_processes_on_profile,
 )
 from idrive_backup_helper.browser.session import (
     DEFAULT_BROWSE_URL,
     login_and_save_state,
     open_authenticated_browser,
+)
+from idrive_backup_helper.filesystem.layout_migration import (
+    ProfileChoice,
+    merge_private_layout,
 )
 from idrive_backup_helper.filesystem.paths import (
     browser_profile_dir,
@@ -259,6 +264,42 @@ def build_parser() -> argparse.ArgumentParser:
         subparsers.add_parser("config", help="Save, list, or inspect run profiles")
     )
 
+    migrate_parser = subparsers.add_parser(
+        "migrate-layout",
+        help=(
+            "Merge the old .agents/local/playground private folders into "
+            "secrets/idrive/ (close the tool's Chromium first)"
+        ),
+    )
+    migrate_parser.add_argument(
+        "--keep-profile",
+        choices=["old", "new"],
+        default=None,
+        help=(
+            "Which browser profile to keep when both hold one; the other is set "
+            "aside next to it, never deleted. 'old' is the playground profile."
+        ),
+    )
+    migrate_parser.add_argument(
+        "--dry-run", action="store_true", help="Print the plan; change nothing"
+    )
+    migrate_parser.add_argument(
+        "--stop-browser",
+        action="store_true",
+        help="Stop the tool's Chromium first instead of refusing to run",
+    )
+
+    stop_parser = subparsers.add_parser(
+        "stop-browser",
+        help=(
+            "Stop the background Chromium session this tool started "
+            "(on its current or pre-upgrade profile)"
+        ),
+    )
+    stop_parser.add_argument(
+        "--list", action="store_true", help="Only print the session's pids"
+    )
+
     return parser
 
 
@@ -438,7 +479,8 @@ def _migrate_private_layout() -> None:
             f"A Chromium started by an older version is still running on the old "
             f"profile {legacy_profile.relative_to(repo_root)} "
             f"(pid {', '.join(map(str, stale_pids))}). It recreates that folder "
-            "and headed runs attach to it. Close that browser, then run again."
+            "and headed runs attach to it. Stop it with `uv run main stop-browser`, "
+            "then run again."
         )
     for old, new in migrate_private_layout(repo_root):
         log(
@@ -588,8 +630,92 @@ def _profile_argv(args: argparse.Namespace) -> list[str]:
     return argv + anon_log_argv(setting)
 
 
+def _tool_browser_pids(repo_root: Path) -> list[int]:
+    """Chromium processes on this tool's profiles, the legacy one included."""
+    profiles = (legacy_browser_profile_dir(repo_root), browser_profile_dir(repo_root))
+    return sorted({p.pid for d in profiles for p in browser_processes_on_profile(d)})
+
+
+def _stop_tool_browsers(repo_root: Path) -> int:
+    """Stop every Chromium on this tool's profiles. Returns the process count."""
+    return sum(
+        terminate_browser_processes_on_profile(profile)
+        for profile in (
+            legacy_browser_profile_dir(repo_root),
+            browser_profile_dir(repo_root),
+        )
+    )
+
+
+def _run_stop_browser(list_only: bool) -> int:
+    repo_root = find_repo_root()
+    pids = _tool_browser_pids(repo_root)
+    if not pids:
+        log(None, "No browser session is running on this tool's profiles.")
+        return 0
+    if list_only:
+        log(
+            None,
+            "Browser session running (pid {pids}).",
+            pids=", ".join(map(str, pids)),
+        )
+        return 0
+    stopped = _stop_tool_browsers(repo_root)
+    log(
+        None,
+        "Stopped the browser session (pid {pids}; {count} process(es) in all).",
+        pids=", ".join(map(str, pids)),
+        count=stopped,
+    )
+    return 0
+
+
+def _run_migrate_layout(
+    keep_profile: ProfileChoice | None, dry_run: bool, stop_browser: bool
+) -> int:
+    repo_root = find_repo_root()
+    pids = _tool_browser_pids(repo_root)
+    if pids and not dry_run:
+        if not stop_browser:
+            raise RuntimeError(
+                "A Chromium is still running on a browser profile "
+                f"(pid {', '.join(map(str, pids))}). Stop it with "
+                "`uv run main stop-browser` or add --stop-browser, then run again."
+            )
+        stopped = _stop_tool_browsers(repo_root)
+        log(None, "Stopped the browser session ({count} process(es)).", count=stopped)
+
+    actions = merge_private_layout(
+        repo_root, keep_profile=keep_profile, dry_run=dry_run
+    )
+    if not actions:
+        log(None, "Nothing to migrate: no old playground folders remain.")
+        return 0
+    for action in actions:
+        log(
+            None,
+            "{kind}: {source} -> {target}",
+            kind=action.kind,
+            source=action.source.relative_to(repo_root),
+            target=(action.target.relative_to(repo_root) if action.target else "-"),
+        )
+    if dry_run:
+        log(None, "Dry run: nothing changed.")
+    return 0
+
+
 def _dispatch(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     try:
+        if args.command == "migrate-layout":
+            # Runs before the automatic migration, which stops when both the
+            # old and the new folders hold files: the case this command merges.
+            return _run_migrate_layout(
+                args.keep_profile, args.dry_run, args.stop_browser
+            )
+        if args.command == "stop-browser":
+            # Also before the automatic migration, which refuses to run while a
+            # pre-upgrade Chromium is still on the legacy profile.
+            return _run_stop_browser(args.list)
         _migrate_private_layout()
         if args.command == "auth":
             _run_auth(args.url, args.browser_debug_url)

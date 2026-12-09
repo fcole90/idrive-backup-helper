@@ -64,7 +64,7 @@ def test_migrate_private_layout_refuses_to_merge(tmp_path: Path) -> None:
     runs_dir(tmp_path).mkdir(parents=True)
     (runs_dir(tmp_path) / "run.ndjson").write_text("{}", encoding="utf-8")
 
-    with pytest.raises(RuntimeError, match="migrate-private-layout"):
+    with pytest.raises(RuntimeError, match="migrate-layout"):
         migrate_private_layout(tmp_path)
 
     assert (playground_dir(tmp_path) / "downloads").exists()
