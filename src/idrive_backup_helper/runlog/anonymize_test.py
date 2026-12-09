@@ -192,3 +192,24 @@ def test_short_names_do_not_break_words_or_tokens() -> None:
 
     # "ab" inside "abort" and "n" inside words and tokens stay as they were.
     assert scrubbed == f"cannot abort: {long_token} has nothing"
+
+
+def test_text_prefers_the_longest_known_name_at_each_position() -> None:
+    anonymizer = Anonymizer(b"k" * 32)
+    short = anonymizer.name("Photos")
+    long = anonymizer.name("Photos 2019")
+    scrubbed = anonymizer.text("copied Photos 2019 and Photos")
+    assert scrubbed == f"copied {long} and {short}"
+
+
+def test_text_stays_fast_with_thousands_of_names() -> None:
+    import time
+
+    anonymizer = Anonymizer(b"k" * 32)
+    started = time.perf_counter()
+    for index in range(3000):
+        name = f"Folder name {index:05d}.{index}"
+        anonymizer.name(name)
+        anonymizer.text(f"Queueing child folder: {name}")
+    # Recompiling one pattern per new name took about 30 s here.
+    assert time.perf_counter() - started < 5

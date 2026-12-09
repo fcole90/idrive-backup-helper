@@ -100,7 +100,10 @@ class Anonymizer:
     ) -> None:
         self._key = key
         self._literals: dict[str, str] = {}
-        self._literal_re: re.Pattern[str] | None = None
+        # Lengths of the known literals, by first character, longest first.
+        # A regex alternation of every literal had to be recompiled after each
+        # new name, which made a run with thousands of names quadratic.
+        self._literal_lengths: dict[str, list[int]] = {}
         # Names too short to replace as substrings (a 2-letter name would hit
         # inside ordinary words), replaced only as whole words instead.
         self._short_literals: dict[str, str] = {}
@@ -125,7 +128,10 @@ class Anonymizer:
             return
         if self._literals.get(raw) != replacement:
             self._literals[raw] = replacement
-            self._literal_re = None
+            lengths = self._literal_lengths.setdefault(raw[0], [])
+            if len(raw) not in lengths:
+                lengths.append(len(raw))
+                lengths.sort(reverse=True)
 
     def name(self, value: str, *, prefix: str = "n") -> str:
         stripped = value.strip()
@@ -223,15 +229,26 @@ class Anonymizer:
             for segment in pattern.split("/")
         )
 
-    def _literal_pattern(self) -> re.Pattern[str] | None:
+    def _replace_literals(self, text: str) -> str:
+        """Replace known literals, leftmost first and longest at each position."""
         if not self._literals:
-            return None
-        if self._literal_re is None:
-            alternatives = sorted(self._literals, key=len, reverse=True)
-            self._literal_re = re.compile(
-                "|".join(re.escape(literal) for literal in alternatives)
-            )
-        return self._literal_re
+            return text
+        parts: list[str] = []
+        start = 0
+        index = 0
+        while index < len(text):
+            for length in self._literal_lengths.get(text[index], ()):
+                replacement = self._literals.get(text[index : index + length])
+                if replacement is not None:
+                    parts.append(text[start:index])
+                    parts.append(replacement)
+                    index += length
+                    start = index
+                    break
+            else:
+                index += 1
+        parts.append(text[start:])
+        return "".join(parts)
 
     def _short_literal_pattern(self) -> re.Pattern[str] | None:
         if not self._short_literals:
@@ -251,9 +268,7 @@ class Anonymizer:
         text = value[:MAX_TEXT_LENGTH]
         if len(value) > MAX_TEXT_LENGTH:
             text += " …[truncated]"
-        literal_re = self._literal_pattern()
-        if literal_re is not None:
-            text = literal_re.sub(lambda m: self._literals[m.group(0)], text)
+        text = self._replace_literals(text)
         short_literal_re = self._short_literal_pattern()
         if short_literal_re is not None:
             text = short_literal_re.sub(
