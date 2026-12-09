@@ -890,6 +890,9 @@ def _load_folder_with_retry(
     attempt = 1
     unavailable_attempts = 0
     timeout_failures = 0
+    # After a miss the tab URL can name the target while the view is the
+    # parent's, so the URL no longer proves the tab is there: click again.
+    previous_attempt_missed = False
 
     while True:
         try:
@@ -909,7 +912,9 @@ def _load_folder_with_retry(
                     target_url=target_url,
                     expected_folder_name=expected_folder_name,
                 )
-            if is_current_folder_url(page.url, target_url):
+            if not previous_attempt_missed and is_current_folder_url(
+                page.url, target_url
+            ):
                 log(
                     "download-folder",
                     "Current tab is already at target folder: {target_url}",
@@ -944,6 +949,7 @@ def _load_folder_with_retry(
             # tries (the error claims to be transient) and then re-raise so the
             # caller skips it, rather than looping the full retry window.
             last_error = error
+            previous_attempt_missed = True
             unavailable_attempts += 1
             _abort_if_browser_closed(page, error)
             log(
@@ -961,6 +967,7 @@ def _load_folder_with_retry(
             continue
         except Exception as error:
             last_error = error
+            previous_attempt_missed = True
             # A page redirected to sign-in or 2FA fails folder loads as plain
             # timeouts. Retrying (or restarting the browser as "hung") would
             # reload IDrive and can send another 2FA code each time.

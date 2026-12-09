@@ -31,6 +31,7 @@ from idrive_backup_helper.browser.downloads.download_page import (
     FolderLoadTimeoutError,
     FolderUnavailableError,
     _ensure_expected_folder_loaded,  # pyright: ignore[reportPrivateUsage]
+    _load_folder_with_retry,  # pyright: ignore[reportPrivateUsage]
     NavigationPlan,
     SelectorState,
     plan_breadcrumb_navigation,
@@ -2022,3 +2023,46 @@ def test_waits_longer_when_the_tab_url_is_already_on_the_target(
     page.url = "https://www.idrive.com/idrive/home/d/F/cities/big/"
     _ensure_expected_folder_loaded(cast(Page, page), "big")
     assert len(reads) == 3
+
+
+def test_retry_clicks_again_after_a_miss_even_if_the_url_names_the_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Seen on the Alienware: after a missed load the tab URL named the child
+    # while the view was the parent's, and every retry trusted the URL and
+    # re-read the parent without clicking again.
+    module = "idrive_backup_helper.browser.downloads.download_page"
+    target = "https://www.idrive.com/idrive/home/d/F/big/child"
+    page = FakeStaleParentPage()
+    page.url = target
+    clicks: list[str] = []
+    checks: list[int] = []
+
+    def fake_check(_page: object, _name: str | None) -> None:
+        checks.append(1)
+        if len(checks) == 1:
+            raise RuntimeError("Loaded folder does not match expected path segment")
+
+    def noop(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    def fake_clicks(_page: object, url: str, _timeout: int) -> None:
+        clicks.append(url)
+
+    monkeypatch.setattr(f"{module}.navigate_to_folder_with_clicks", fake_clicks)
+    monkeypatch.setattr(f"{module}._ensure_expected_folder_loaded", fake_check)
+    monkeypatch.setattr(f"{module}.ensure_authenticated_page", noop)
+    monkeypatch.setattr(f"{module}.wait_for_folder_view_settle", noop)
+    monkeypatch.setattr(f"{module}.raise_if_signed_out", noop)
+    monkeypatch.setattr(f"{module}._sleep_before_retry", noop)
+
+    _load_folder_with_retry(
+        cast(Page, page),
+        target_url=target,
+        timeout_ms=1_000,
+        allow_interactive_login=False,
+        expected_folder_name="child",
+    )
+
+    assert clicks == [target]
+    assert len(checks) == 2
