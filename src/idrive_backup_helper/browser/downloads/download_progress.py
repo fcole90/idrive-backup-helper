@@ -2,6 +2,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 
+from idrive_backup_helper.runlog.append_file import AppendFile
 from idrive_backup_helper.runlog.console import log, mirror_progress
 
 
@@ -25,6 +26,7 @@ class ProgressEventLogger:
         self._sequence = 0
         self._enabled = True
         self.progress_log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._file = AppendFile(progress_log_path)
 
     def log(self, event_type: str, **fields: object) -> None:
         payload: dict[str, object] = {
@@ -41,8 +43,7 @@ class ProgressEventLogger:
             return
 
         try:
-            with self.progress_log_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(payload) + "\n")
+            self._file.write_line(json.dumps(payload))
         except OSError as error:
             log(
                 "download-folder",

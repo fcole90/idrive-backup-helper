@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
+from idrive_backup_helper.runlog.append_file import AppendFile
 from idrive_backup_helper.filesystem.paths import anon_key_path, runs_dir
 from idrive_backup_helper.runlog.anonymize import Anonymizer, load_or_create_key
 from idrive_backup_helper.runlog.console import ConsoleLine, print_line
@@ -43,6 +44,8 @@ class AnonRunLog:
         self._anon_enabled = True
         anon_log_path.parent.mkdir(parents=True, exist_ok=True)
         raw_console_path.parent.mkdir(parents=True, exist_ok=True)
+        self._raw_file = AppendFile(raw_console_path)
+        self._anon_file = AppendFile(anon_log_path)
 
     def console(self, line: ConsoleLine) -> None:
         self._append_raw(line.prefixed(line.render()))
@@ -90,8 +93,7 @@ class AnonRunLog:
 
     def _append_raw(self, text: str) -> None:
         try:
-            with self.raw_console_path.open("a", encoding="utf-8") as handle:
-                handle.write(f"{_now()} {text}\n")
+            self._raw_file.write_line(f"{_now()} {text}")
         except OSError:
             pass
 
@@ -100,8 +102,7 @@ class AnonRunLog:
             return
         line = {"timestamp": _now(), "run_id": self.run_id, **record}
         try:
-            with self.anon_log_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(line) + "\n")
+            self._anon_file.write_line(json.dumps(line))
         except OSError as error:
             self._anon_enabled = False
             print_line(
