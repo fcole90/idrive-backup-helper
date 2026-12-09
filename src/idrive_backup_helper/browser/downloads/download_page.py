@@ -493,10 +493,22 @@ def _ensure_click_result(raw_result: object, folder_name: str) -> None:
             reason or f"IDrive refused to open folder: {folder_name}"
         )
 
+    if result_dict.get("rowNotFound") is True:
+        raise FolderRowNotFoundError(reason or f"Folder row not found: {folder_name}")
+
     if reason is not None:
         raise RuntimeError(reason)
 
     raise RuntimeError(f"Folder click failed for {folder_name}")
+
+
+class FolderRowNotFoundError(RuntimeError):
+    """The parent's list ended without the folder's row.
+
+    Seen on the Alienware: a 2,989-entry list stopped appending at 1,058 rows
+    and stayed there across retries on the same page, so a retry reloads IDrive
+    instead of searching the same list again.
+    """
 
 
 def _decode_html_entities_in_href(href: str) -> str:
@@ -941,6 +953,14 @@ def _load_folder_with_retry(
                     target_url=target_url,
                     expected_folder_name=expected_folder_name,
                 )
+            if isinstance(last_error, FolderRowNotFoundError):
+                home_url = idrive_home_url(target_url)
+                log(
+                    "download-folder",
+                    "Reloading IDrive before retrying: the last folder list ended without the row",
+                )
+                page.goto(home_url, wait_until="domcontentloaded")
+                last_error = RuntimeError("Folder load retry exhausted")
             if not previous_attempt_missed and is_current_folder_url(
                 page.url, target_url
             ):

@@ -30,6 +30,8 @@ from idrive_backup_helper.browser.downloads.download_page import (
     BrowserHungError,
     FolderLoadTimeoutError,
     FolderUnavailableError,
+    FolderRowNotFoundError,
+    idrive_home_url,
     _ensure_expected_folder_loaded,  # pyright: ignore[reportPrivateUsage]
     _load_folder_with_retry,  # pyright: ignore[reportPrivateUsage]
     _view_depth,  # pyright: ignore[reportPrivateUsage]
@@ -2080,3 +2082,45 @@ def test_view_depth_follows_the_breadcrumb_not_the_url() -> None:
     assert _view_depth(parts, ["Laptop", "big"][-1:]) == 2
     assert _view_depth(parts, []) is None
     assert _view_depth(parts, ["elsewhere"]) is None
+
+
+def test_retry_reloads_idrive_after_the_list_ended_without_the_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Seen on the Alienware: a 2,989-entry list stopped at 1,058 rows on the
+    # same page across 11 retries. A retry must load a fresh page.
+    module = "idrive_backup_helper.browser.downloads.download_page"
+    target = "https://www.idrive.com/idrive/home/d/F/big/child"
+    visited: list[str] = []
+
+    class ReloadablePage(FakeStaleParentPage):
+        def goto(self, url: str, *, wait_until: str) -> None:
+            visited.append(url)
+
+    clicks: list[int] = []
+
+    def fake_clicks(_page: object, _url: str, _timeout: int) -> None:
+        clicks.append(1)
+        if len(clicks) == 1:
+            raise FolderRowNotFoundError("Folder row not found after scrolling: child")
+
+    def noop(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(f"{module}.navigate_to_folder_with_clicks", fake_clicks)
+    monkeypatch.setattr(f"{module}._ensure_expected_folder_loaded", noop)
+    monkeypatch.setattr(f"{module}.ensure_authenticated_page", noop)
+    monkeypatch.setattr(f"{module}.wait_for_folder_view_settle", noop)
+    monkeypatch.setattr(f"{module}.raise_if_signed_out", noop)
+    monkeypatch.setattr(f"{module}._sleep_before_retry", noop)
+
+    _load_folder_with_retry(
+        cast(Page, ReloadablePage()),
+        target_url=target,
+        timeout_ms=1_000,
+        allow_interactive_login=False,
+        expected_folder_name="child",
+    )
+
+    assert visited == [idrive_home_url(target)]
+    assert len(clicks) == 2

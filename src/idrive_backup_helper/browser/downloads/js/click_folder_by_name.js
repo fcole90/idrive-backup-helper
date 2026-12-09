@@ -64,11 +64,17 @@ async ({ folderName, folderNameCandidates, settleMinMs, settleMaxMs }) => {
   }
 
   if (!folderTrigger) {
+    const loader = document.querySelector("#file_list_container #loader, #file_list_container li.loader");
+    const loaderVisible = Boolean(loader && loader.getClientRects().length > 0 &&
+      window.getComputedStyle(loader).display !== "none");
     return {
       ok: false,
+      rowNotFound: true,
       reason: `Folder row not found after scrolling: ${candidateNames.join(" or ")} ` +
         `(${rowCount()} row(s) loaded, ${scrollAttempts} scroll(s), ` +
-        `${listEnded() ? "list end reached" : "scroll limit reached"})`,
+        `${listEnded() ? "list end reached" : "scroll limit reached"}, ` +
+        `loader ${loaderVisible ? "visible" : "hidden"}, ` +
+        `scroll ${Math.round(scrollingEl.scrollTop)}+${window.innerHeight} of ${scrollingEl.scrollHeight})`,
     };
   }
 
