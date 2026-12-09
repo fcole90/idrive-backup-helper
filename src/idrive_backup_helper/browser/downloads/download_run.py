@@ -55,6 +55,7 @@ from idrive_backup_helper.browser.downloads.folder_urls import (
     expected_name_from_url,
     normalized_folder_url,
 )
+from idrive_backup_helper.browser.downloads.download_failures import failure_fields
 from idrive_backup_helper.browser.session import raise_if_signed_out
 from idrive_backup_helper.runlog.console import log
 
@@ -422,17 +423,26 @@ def _process_folder_task(
             # A file that fails because IDrive signed out is blameless, and every
             # later file would fail the same way: stop the run instead.
             raise_if_signed_out(page)
+            details = failure_fields(
+                error,
+                expected_size=remote_file.server_size_text,
+                destination_dir=folder_task.destination,
+            )
             log(
                 "download-folder",
-                "Failed file download: {file_name} ({error})",
+                "Failed file download: {file_name} ({error}) [{failure_kind}; expected size {expected_size}; destination free {destination_free_bytes} bytes]",
                 file_name=remote_file.file_name,
                 error=error,
+                failure_kind=details["failureKind"],
+                expected_size=details["expectedSize"],
+                destination_free_bytes=details["destinationFreeBytes"],
             )
             progress_logger.log(
                 "file_failed",
                 fileName=remote_file.file_name,
                 relativePath=relative_path,
                 reason=str(error),
+                **details,
             )
             manifest_writer.record_failed(
                 FailedFile(

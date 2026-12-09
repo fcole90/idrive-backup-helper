@@ -31,6 +31,9 @@ SAFE_TEXT_FIELDS = frozenset(
         "state",
         "kind",
         "error_type",
+        "failure_kind",
+        # IDrive's listed size, such as "245.3 MB": a size names nothing.
+        "expected_size",
         # Text this tool or Chromium builds without user data.
         "excluded_note",
         "cdp_version",

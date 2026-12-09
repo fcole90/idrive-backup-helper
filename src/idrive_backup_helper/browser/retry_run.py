@@ -32,6 +32,7 @@ from idrive_backup_helper.filesystem.listing import DirectoryListingCache
 from idrive_backup_helper.filesystem.moves import clear_staging_dir
 from idrive_backup_helper.filesystem.paths import staging_dir_for_destination
 from idrive_backup_helper.browser.downloads.folder_urls import expected_name_from_url
+from idrive_backup_helper.browser.downloads.download_failures import failure_fields
 from idrive_backup_helper.browser.session import raise_if_signed_out
 from idrive_backup_helper.runlog.console import log
 
@@ -211,6 +212,11 @@ def retry_missing_files_from_manifest(
                             fileName=item.file_name,
                             relativePath=item.relative_path,
                             reason=str(error),
+                            **failure_fields(
+                                error,
+                                expected_size=item.server_size_text,
+                                destination_dir=destination_dir,
+                            ),
                         )
                         manifest_writer.record_failed(
                             FailedFile(
